@@ -1,0 +1,18 @@
+[package]
+name = "kanimmunist"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+embassy-executor = { version = "0.9", features = ["arch-cortex-m", "executor-thread"] }
+embassy-time = "0.5"
+embassy-stm32 = { version = "0.6", default-features = false, features = [
+    "stm32g431kb",
+    "rt",
+    "memory-x",
+    "time-driver-any"
+] }
+
+panic-probe = "1"
