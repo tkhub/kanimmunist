@@ -1,0 +1,69 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Rust: Build (debug)",
+            "type": "process",
+            "command": "cargo",
+            "args": [
+                "build",
+                "--locked",
+                "--offline",
+                "--target",
+                "thumbv7em-none-eabihf"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": "$rustc",
+            "group": "build",
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true
+            }
+        },
+        {
+            "label": "Rust: Build (release)",
+            "type": "process",
+            "command": "cargo",
+            "args": [
+                "build",
+                "--release",
+                "--locked",
+                "--offline",
+                "--target",
+                "thumbv7em-none-eabihf"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": "$rustc",
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            }
+        },
+        {
+            "label": "Rust: Build and Flash (ST-Link)",
+            "type": "process",
+            "command": "cargo",
+            "args": [
+                "run",
+                "--release",
+                "--locked",
+                "--offline"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": "$rustc",
+            "group": "build",
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true
+            }
+        }
+    ]
+}

@@ -12,10 +12,12 @@ async fn main(_spawner: Spawner) {
     let mut led = Output::new(p.PB8, Level::Low, Speed::Low);
     loop {
         led.set_high();
-        // Timer::after(Duration::from_millis(125)).await;
-        Timer::after(Duration::from_millis(750)).await;
+        Timer::after(Duration::from_millis(125)).await;
+        // Timer::after(Duration::from_millis(750)).await;
+        // Timer::after(Duration::from_millis(1000)).await;
         led.set_low();
-        // Timer::after(Duration::from_millis(375)).await;
-        Timer::after(Duration::from_millis(250)).await;
+        Timer::after(Duration::from_millis(375)).await;
+        // Timer::after(Duration::from_millis(250)).await;
+        // Timer::after(Duration::from_millis(500)).await;
     }
 }
