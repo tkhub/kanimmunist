@@ -1,9 +1,15 @@
 #![no_std]
 #![no_main]
 
+use core::fmt::{self, Write as _};
 use embassy_executor::Spawner;
 use embassy_stm32::gpio::{Level, Output, Speed};
+use embassy_stm32::usart::{Config as UsartConfig, DataBits, Parity, StopBits, Uart};
+use embassy_time::{Duration, Timer};
 use panic_probe as _;
+
+// 参考CプロジェクトのUSART2と同じ速度。広く使われる設定なので端末側でも選びやすい。
+const DEBUG_UART_BAUDRATE: u32 = 115_200;
 
 // STM32G431のRCCレジスターとTIM7レジスターのベースアドレス。
 const RCC_BASE: usize = 0x40021000;
@@ -28,6 +34,16 @@ const GPIOB_BSRR: usize = GPIOB_BASE + 0x18;
 const NVIC_ISER1: usize = 0xe000e104;
 const TIM7_IRQ_NUMBER: u32 = 55;
 
+struct UartWriter<'a, 'd>(&'a mut Uart<'d, embassy_stm32::mode::Blocking>);
+
+impl fmt::Write for UartWriter<'_, '_> {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        self.0
+            .blocking_write(text.as_bytes())
+            .map_err(|_| fmt::Error)
+    }
+}
+
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) {
     // 過去のCプロジェクトと同じHSI + PLL構成を選ぶ。
@@ -48,6 +64,28 @@ async fn main(_spawner: Spawner) {
     let p = embassy_stm32::init(config);
     // D13/PB8を出力に設定する。初期値はLow。
     let _led = Output::new(p.PB8, Level::Low, Speed::Low);
+
+    // 参考C実装と同じ8N1。開始1 + データ8 + パリティ0 + 停止1 bitで1文字を送る。
+    // この値は一般的なUART端末設定で、接続先の端末も同じ形式に合わせる。
+    let mut uart_config = UsartConfig::default();
+    uart_config.baudrate = DEBUG_UART_BAUDRATE;
+    uart_config.data_bits = DataBits::DataBits8;
+    uart_config.parity = Parity::ParityNone;
+    uart_config.stop_bits = StopBits::STOP1;
+
+    // USART2はPA3=RX、PA2=TX。VCPから見るとMCUのTX(PA2)が受信線になる。
+    let mut debug_uart = Uart::new_blocking(p.USART2, p.PA3, p.PA2, uart_config)
+        .expect("USART2の初期化に失敗しました");
+
+    // core::fmt::Writeはno_stdでも使える。write!の出力先をUARTラッパーにする。
+    let mut debug_writer = UartWriter(&mut debug_uart);
+    write!(
+        &mut debug_writer,
+        "USART2 debug UART ready: {} baud, 8N1\r\n",
+        DEBUG_UART_BAUDRATE
+    )
+    .expect("USART2へのフォーマット付き送信に失敗しました");
+    drop(debug_writer);
 
     unsafe {
         // TIM7へクロックを供給する。APB1ENR1のTIM7ENビットを立てる。
@@ -88,9 +126,14 @@ async fn main(_spawner: Spawner) {
         tim_cr1.write_volatile(1);
     }
 
-    // 割り込みでLEDを制御するため、メインループでは省電力待機する。
+    // 1秒ごとにドットを送信する。Timerのawait中はEmbassy Executorが他の処理を実行できる。
+    let mut cnt = 0;
     loop {
-        cortex_m::asm::wfi();
+        let mut writer = UartWriter(&mut debug_uart);
+        Timer::after(Duration::from_secs(1)).await;
+        write!(&mut writer, "cnt = {}\r\n", cnt)
+        .expect("USART2 SEND ERROR");
+        cnt += 1;
     }
 }
 
