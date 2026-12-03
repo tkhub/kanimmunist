@@ -3,13 +3,20 @@
 
 use core::fmt::{self, Write as _};
 use embassy_executor::Spawner;
-use embassy_stm32::gpio::{Level, Output, Speed};
+use embassy_stm32::adc::{Adc, AdcConfig, SampleTime};
+use embassy_stm32::gpio::{Level, Output, OutputType, Speed};
+use embassy_stm32::time::Hertz;
+use embassy_stm32::timer::Ch2;
+use embassy_stm32::timer::low_level::CountingMode;
+use embassy_stm32::timer::simple_pwm::{PwmPin, SimplePwm};
 use embassy_stm32::usart::{Config as UsartConfig, DataBits, Parity, StopBits, Uart};
 use embassy_time::{Duration, Timer};
 use panic_probe as _;
 
 // 参考CプロジェクトのUSART2と同じ速度。広く使われる設定なので端末側でも選びやすい。
 const DEBUG_UART_BAUDRATE: u32 = 115_200;
+const ADC_SAMPLE_TIME: SampleTime = SampleTime::CYCLES12_5;
+const BUZZER_TEST_FREQUENCY_HZ: u32 = 440;
 
 // STM32G431のRCCレジスターとTIM7レジスターのベースアドレス。
 const RCC_BASE: usize = 0x40021000;
@@ -60,6 +67,9 @@ async fn main(_spawner: Spawner) {
         divr: Some(embassy_stm32::rcc::PllRDiv::DIV2),
     });
     config.rcc.boost = true;
+    // ADC1/2のカーネルクロックをSYSCLKにする。
+    // Embassyの既定値は未選択なので、指定しないとAdc::newで停止する。
+    config.rcc.mux.adc12sel = embassy_stm32::rcc::mux::Adcsel::SYS;
 
     let p = embassy_stm32::init(config);
     // D13/PB8を出力に設定する。初期値はLow。
@@ -86,6 +96,54 @@ async fn main(_spawner: Spawner) {
     )
     .expect("USART2へのフォーマット付き送信に失敗しました");
     drop(debug_writer);
+
+    // ブザーはPA4 (TIM3_CH2)。SimplePwmにピンを渡すことで、
+    // タイマーの出力チャネルとGPIOの代替機能設定をまとめて行う。
+    // モーターPWM (PB4/PB5) ではなくブザーを使い、テスト中の車輪駆動を避ける。
+    let buzzer_pin =
+        PwmPin::<embassy_stm32::peripherals::TIM3, Ch2>::new(p.PA4, OutputType::PushPull);
+    let mut buzzer_timer = SimplePwm::new(
+        p.TIM3,
+        None,
+        Some(buzzer_pin),
+        None,
+        None,
+        Hertz::hz(BUZZER_TEST_FREQUENCY_HZ),
+        CountingMode::EdgeAlignedUp,
+    );
+    let mut buzzer_pwm = buzzer_timer.ch2();
+    buzzer_pwm.set_duty_cycle_fully_off();
+    buzzer_pwm.enable();
+
+    // ADC初期化より先に一度鳴らす。
+    buzzer_pwm.set_duty_cycle_percent(50);
+    Timer::after(Duration::from_millis(100)).await;
+    buzzer_pwm.set_duty_cycle_fully_off();
+    {
+        let mut writer = UartWriter(&mut debug_uart);
+        write!(
+            &mut writer,
+            "PWM test complete; initializing battery ADC\r\n"
+        )
+        .expect("USART2へのPWM試験結果の送信に失敗しました");
+    }
+
+    // 参考プロジェクトのバッテリー入力はPB0 (ADC1_IN15)。
+    {
+        let mut writer = UartWriter(&mut debug_uart);
+        write!(&mut writer, "ADC1 initialization started\r\n")
+            .expect("USART2へのADC初期化状態の送信に失敗しました");
+    }
+    let mut battery_adc = Adc::new(p.ADC1, AdcConfig::default());
+    let mut battery_adc_pin = p.PB0;
+    {
+        let mut writer = UartWriter(&mut debug_uart);
+        write!(
+            &mut writer,
+            "ADC1 initialized; first conversion started\r\n"
+        )
+        .expect("USART2へのADC初期化状態の送信に失敗しました");
+    }
 
     unsafe {
         // TIM7へクロックを供給する。APB1ENR1のTIM7ENビットを立てる。
@@ -128,11 +186,39 @@ async fn main(_spawner: Spawner) {
 
     // 1秒ごとにドットを送信する。Timerのawait中はEmbassy Executorが他の処理を実行できる。
     let mut cnt = 0;
+    let mut first_sample = true;
     loop {
+        // blocking_readは変換完了まで待ち、12-bit ADCの生値 (0〜4095) を返す。
+        // 初回だけ変換直前の印を出すことで、変換完了待ちで停止している場合も判断できる。
+        if first_sample {
+            let mut writer = UartWriter(&mut debug_uart);
+            write!(&mut writer, "ADC1 conversion in progress\r\n")
+                .expect("USART2へのADC変換状態の送信に失敗しました");
+            first_sample = false;
+        }
+        let battery_raw = battery_adc.blocking_read(&mut battery_adc_pin, ADC_SAMPLE_TIME);
+        // 参照battery_const.cの校正値: V = raw * 0.002426 + 0.167。
+        // 整数演算でmVにし、no_std環境でも小数3桁まで表示できる。
+        let battery_mv = u32::from(battery_raw) * 2426 / 1000 + 167;
         let mut writer = UartWriter(&mut debug_uart);
-        Timer::after(Duration::from_secs(1)).await;
-        write!(&mut writer, "cnt = {}\r\n", cnt)
+        write!(
+            &mut writer,
+            "cnt = {}, battery = {}.{:03} V (ADC raw = {})\r\n",
+            cnt,
+            battery_mv / 1000,
+            battery_mv % 1000,
+            battery_raw
+        )
         .expect("USART2 SEND ERROR");
+        drop(writer);
+
+        // ブザーSACのテストと同様に、PWM出力を鳴動時間だけ有効にしてから停止する。
+        // 50% dutyは周期の半分をHighにする設定で、440Hzは基準音として聞き取りやすい。
+        buzzer_pwm.set_duty_cycle_percent(50);
+        Timer::after(Duration::from_millis(100)).await;
+        buzzer_pwm.set_duty_cycle_fully_off();
+        Timer::after(Duration::from_millis(900)).await;
+
         cnt += 1;
     }
 }
