@@ -3,19 +3,27 @@
 
 use core::fmt::{self, Write as _};
 use embassy_executor::Spawner;
-use embassy_stm32::adc::{Adc, AdcConfig, SampleTime};
+use embassy_stm32::adc::{Adc, AdcChannel, AdcConfig, Exten, SampleTime};
 use embassy_stm32::gpio::{Level, Output, OutputType, Speed};
 use embassy_stm32::time::Hertz;
 use embassy_stm32::timer::Ch2;
-use embassy_stm32::timer::low_level::CountingMode;
+use embassy_stm32::timer::low_level::{CountingMode, MasterMode, RoundTo, Timer as HardwareTimer};
 use embassy_stm32::timer::simple_pwm::{PwmPin, SimplePwm};
 use embassy_stm32::usart::{Config as UsartConfig, DataBits, Parity, StopBits, Uart};
 use embassy_time::{Duration, Timer};
 use panic_probe as _;
 
+embassy_stm32::bind_interrupts!(struct Irqs {
+    DMA1_CHANNEL1 => embassy_stm32::dma::InterruptHandler<embassy_stm32::peripherals::DMA1_CH1>;
+    DMA1_CHANNEL2 => embassy_stm32::dma::InterruptHandler<embassy_stm32::peripherals::DMA1_CH2>;
+});
+
 // 参考CプロジェクトのUSART2と同じ速度。広く使われる設定なので端末側でも選びやすい。
 const DEBUG_UART_BAUDRATE: u32 = 115_200;
 const ADC_SAMPLE_TIME: SampleTime = SampleTime::CYCLES12_5;
+const ADC1_CHANNEL_COUNT: usize = 2;
+const ADC2_CHANNEL_COUNT: usize = 6;
+const ADC_DMA_BUFFER_SCAN_COUNT: usize = 8;
 const BUZZER_TEST_FREQUENCY_HZ: u32 = 440;
 
 // STM32G431のRCCレジスターとTIM7レジスターのベースアドレス。
@@ -128,21 +136,56 @@ async fn main(_spawner: Spawner) {
         .expect("USART2へのPWM試験結果の送信に失敗しました");
     }
 
-    // 参考プロジェクトのバッテリー入力はPB0 (ADC1_IN15)。
+    // 参考Cプロジェクトと同じADC1の順番: PF0/IN10、PB0/IN15。
+    // 循環DMAの保持数は表示周期より短いが、複数スキャン分持たせて読み出し猶予を作る。
+    let mut adc1_dma_storage = [0u16; ADC1_CHANNEL_COUNT * ADC_DMA_BUFFER_SCAN_COUNT];
+    let mut adc1 = Adc::new(p.ADC1, AdcConfig::default()).into_ring_buffered(
+        p.DMA1_CH1,
+        &mut adc1_dma_storage,
+        Irqs,
+        [
+            (p.PF0.degrade_adc(), ADC_SAMPLE_TIME),
+            (p.PB0.degrade_adc(), ADC_SAMPLE_TIME),
+        ]
+        .into_iter(),
+        embassy_stm32::triggers::TIM6_TRGO,
+        Exten::RISING_EDGE,
+    );
+
+    // ADC2の順番はC側のDMA配列に対応する:
+    // PA0/IN1, PA1/IN2, PA6/IN3, PA7/IN4, PF1/IN10, PA5/IN13。
+    let mut adc2_dma_storage = [0u16; ADC2_CHANNEL_COUNT * ADC_DMA_BUFFER_SCAN_COUNT];
+    let mut adc2 = Adc::new(p.ADC2, AdcConfig::default()).into_ring_buffered(
+        p.DMA1_CH2,
+        &mut adc2_dma_storage,
+        Irqs,
+        [
+            (p.PA0.degrade_adc(), ADC_SAMPLE_TIME),
+            (p.PA1.degrade_adc(), ADC_SAMPLE_TIME),
+            (p.PA6.degrade_adc(), ADC_SAMPLE_TIME),
+            (p.PA7.degrade_adc(), ADC_SAMPLE_TIME),
+            (p.PF1.degrade_adc(), SampleTime::CYCLES2_5),
+            (p.PA5.degrade_adc(), ADC_SAMPLE_TIME),
+        ]
+        .into_iter(),
+        embassy_stm32::triggers::TIM6_TRGO,
+        Exten::RISING_EDGE,
+    );
+
+    // C側のTIM6と同じく、1kHzの更新イベントをADC1/ADC2の外部トリガーにする。
+    let adc_trigger_timer = HardwareTimer::new(p.TIM6);
+    adc_trigger_timer.set_frequency(Hertz::khz(1), RoundTo::Slower);
+    // TIM6はBasic Timerのため、Embassyの一般タイマー向け設定メソッドではなく
+    // CR2.MMSへUpdate eventを選択する。
+    adc_trigger_timer
+        .regs_basic()
+        .cr2()
+        .modify(|register| register.set_mms(MasterMode::UPDATE));
+
     {
         let mut writer = UartWriter(&mut debug_uart);
-        write!(&mut writer, "ADC1 initialization started\r\n")
+        write!(&mut writer, "ADC1/ADC2 DMA initialized\r\n")
             .expect("USART2へのADC初期化状態の送信に失敗しました");
-    }
-    let mut battery_adc = Adc::new(p.ADC1, AdcConfig::default());
-    let mut battery_adc_pin = p.PB0;
-    {
-        let mut writer = UartWriter(&mut debug_uart);
-        write!(
-            &mut writer,
-            "ADC1 initialized; first conversion started\r\n"
-        )
-        .expect("USART2へのADC初期化状態の送信に失敗しました");
     }
 
     unsafe {
@@ -184,32 +227,66 @@ async fn main(_spawner: Spawner) {
         tim_cr1.write_volatile(1);
     }
 
-    // 1秒ごとにドットを送信する。Timerのawait中はEmbassy Executorが他の処理を実行できる。
-    let mut cnt = 0;
-    let mut first_sample = true;
-    loop {
-        // blocking_readは変換完了まで待ち、12-bit ADCの生値 (0〜4095) を返す。
-        // 初回だけ変換直前の印を出すことで、変換完了待ちで停止している場合も判断できる。
-        if first_sample {
-            let mut writer = UartWriter(&mut debug_uart);
-            write!(&mut writer, "ADC1 conversion in progress\r\n")
-                .expect("USART2へのADC変換状態の送信に失敗しました");
-            first_sample = false;
-        }
-        let battery_raw = battery_adc.blocking_read(&mut battery_adc_pin, ADC_SAMPLE_TIME);
-        // 参照battery_const.cの校正値: V = raw * 0.002426 + 0.167。
-        // 整数演算でmVにし、no_std環境でも小数3桁まで表示できる。
-        let battery_mv = u32::from(battery_raw) * 2426 / 1000 + 167;
+    // DMAを先に起動し、その後TIM6を開始する。
+    // これにより最初のトリガーからADC結果を取りこぼさない。
+    adc1.start();
+    adc2.start();
+    adc_trigger_timer.start();
+    Timer::after(Duration::from_millis(10)).await;
+    {
         let mut writer = UartWriter(&mut debug_uart);
         write!(
             &mut writer,
-            "cnt = {}, battery = {}.{:03} V (ADC raw = {})\r\n",
-            cnt,
-            battery_mv / 1000,
-            battery_mv % 1000,
-            battery_raw
+            "ADC DMA sampling started: TIM6 TRGO, 1 kHz\r\n"
         )
-        .expect("USART2 SEND ERROR");
+        .expect("USART2へのADC稼働状態の送信に失敗しました");
+    }
+
+    // 1秒ごとに最新のADCスキャン値を表示する。待機中はExecutorが他の処理を実行できる。
+    let mut cnt = 0;
+    let mut adc1_latest = [0u16; ADC1_CHANNEL_COUNT];
+    let mut adc2_latest = [0u16; ADC2_CHANNEL_COUNT];
+    loop {
+        // 前回読み出しから1秒経つとリングバッファの容量を超えるため、
+        // 古いサンプルを捨てて読み取り位置を現在に合わせてから、新しいスキャンを待つ。
+        adc1.clear();
+        adc2.clear();
+        Timer::after(Duration::from_millis(2)).await;
+
+        // 1秒ごとに、循環DMAバッファから最新のスキャン1回分を取り出す。
+        let adc1_count = adc1.read_latest(&mut adc1_latest);
+        let adc2_count = adc2.read_latest(&mut adc2_latest);
+        let mut writer = UartWriter(&mut debug_uart);
+        if adc1_count != ADC1_CHANNEL_COUNT || adc2_count != ADC2_CHANNEL_COUNT {
+            write!(
+                &mut writer,
+                "ADC DMA data incomplete: ADC1={} ADC2={}\r\n",
+                adc1_count, adc2_count
+            )
+            .expect("USART2へのADC DMAエラー表示に失敗しました");
+        } else {
+            // 参照battery_const.cの校正値: V = raw * 0.002426 + 0.167。
+            // 整数演算でmVにし、no_std環境でも小数3桁まで表示できる。
+            let battery_raw = adc1_latest[1];
+            let battery_mv = u32::from(battery_raw) * 2426 / 1000 + 167;
+            write!(
+                &mut writer,
+                "cnt={}, marker_R_goal={}, battery={}.{:03} V (raw={}); \
+                 line_RR={}, line_RC={}, line_LC={}, line_LL={}, marker_L_corner={}, uisw={}\r\n",
+                cnt,
+                adc1_latest[0],
+                battery_mv / 1000,
+                battery_mv % 1000,
+                battery_raw,
+                adc2_latest[0],
+                adc2_latest[1],
+                adc2_latest[2],
+                adc2_latest[3],
+                adc2_latest[4],
+                adc2_latest[5]
+            )
+            .expect("USART2へのADC DMAデータ送信に失敗しました");
+        }
         drop(writer);
 
         // ブザーSACのテストと同様に、PWM出力を鳴動時間だけ有効にしてから停止する。
