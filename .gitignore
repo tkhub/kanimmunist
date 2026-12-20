@@ -1,5 +1,6 @@
 /target
 /Doc
-/reference_project
+/reference_project/*
+!/reference_project/reference_project_remote.url
 launch.json
 settings.json
