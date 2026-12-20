@@ -16,3 +16,6 @@ embassy-stm32 = { version = "0.6", default-features = false, features = [
 ] }
 
 panic-probe = "1"
+
+[profile.dev]
+opt-level = "s"
