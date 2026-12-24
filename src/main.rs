@@ -11,11 +11,13 @@ async fn main(_spawner: Spawner) {
     let p = embassy_stm32::init(Default::default());
     let mut led = Output::new(p.PB8, Level::Low, Speed::Low);
     loop {
-        led.set_high();
-        // Timer::after(Duration::from_millis(125)).await;
-        Timer::after(Duration::from_millis(125)).await;
-        led.set_low();
-        // Timer::after(Duration::from_millis(375)).await;
-        Timer::after(Duration::from_millis(375)).await;
+        blink(&mut led).await;
     }
+}
+
+async fn blink(led: &mut Output<'_>) {
+    led.set_high();
+    Timer::after(Duration::from_millis(125)).await;
+    led.set_low();
+    Timer::after(Duration::from_millis(375)).await;
 }
