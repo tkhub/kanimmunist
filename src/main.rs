@@ -8,7 +8,20 @@ use panic_probe as _;
 
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) {
-    let p = embassy_stm32::init(Default::default());
+    // let p = embassy_stm32::init(Default::default());
+    let mut config = embassy_stm32::Config::default();
+    config.rcc.hsi = true;
+    config.rcc.sys = embassy_stm32::rcc::Sysclk::PLL1_R;
+    config.rcc.pll = Some(embassy_stm32::rcc::Pll{
+        source: embassy_stm32::rcc::PllSource::HSI,
+        prediv: embassy_stm32::rcc::PllPreDiv::DIV4,
+        mul: embassy_stm32::rcc::PllMul::MUL85,
+        divp: None,
+        divq: None,
+        divr: Some(embassy_stm32::rcc::PllRDiv::DIV2),
+    });
+    config.rcc.boost = true;
+    let p = embassy_stm32::init(config);
     let mut led = Output::new(p.PB8, Level::Low, Speed::Low);
     loop {
         blink(&mut led).await;
