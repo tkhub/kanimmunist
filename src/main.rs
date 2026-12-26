@@ -3,12 +3,12 @@
 
 use embassy_executor::Spawner;
 use embassy_stm32::gpio::{Level, Output, Speed};
+use embassy_stm32::usart::{Config as UartConfig, UartTx};
 use embassy_time::{Duration, Timer};
 use panic_probe as _;
 
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) {
-    // let p = embassy_stm32::init(Default::default());
     let mut config = embassy_stm32::Config::default();
     config.rcc.hsi = true;
     config.rcc.sys = embassy_stm32::rcc::Sysclk::PLL1_R;
@@ -23,6 +23,14 @@ async fn main(_spawner: Spawner) {
     config.rcc.boost = true;
     let p = embassy_stm32::init(config);
     let mut led = Output::new(p.PB8, Level::Low, Speed::Low);
+    let tx_result = UartTx::new_blocking(
+        p.USART2,
+        p.PA2,
+        // defaultは115200bps, 8N1のため明示しない
+        UartConfig::default(),
+    );
+    let mut tx = tx_result.expect("USART initialization failed...");
+    tx.blocking_write(b"Hello, Rust!\r\n").expect("USART2 write failed...");
     loop {
         blink(&mut led).await;
     }
