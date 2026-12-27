@@ -37,17 +37,17 @@ impl core::fmt::Write for TxBuf {
     }
 }
 
-#[derive(Debug)]
-enum SwitchState {
-    Released,
-    Sw1,
-    Sw2,
-    Both,
-    Invalid,
-}
+// #[derive(Debug)]
+// enum SwitchState {
+//     Released,
+//     Sw1,
+//     Sw2,
+//     Both,
+//     Invalid,
+// }
 
-const BATTERY_ADC_GAIN: f32 = 0.002426;
-const BATTERY_ADC_OFFSET: f32 = 0.0;
+// const BATTERY_ADC_GAIN: f32 = 0.002426;
+// const BATTERY_ADC_OFFSET: f32 = 0.0;
 
 
 #[embassy_executor::main]
@@ -78,9 +78,14 @@ async fn main(_spawner: Spawner) {
     tx.blocking_write(b"Hello, Rust!\r\n").expect("USART2 write failed...");
 
     let mut adc2 = Adc::new(p.ADC2, Default::default());
-    let mut sw_pin = p.PA5;
-    let mut adc1 = Adc::new(p.ADC1, Default::default());
-    let mut battery_pin = p.PB0;
+    // let mut sw_pin = p.PA5;
+    // let mut adc1 = Adc::new(p.ADC1, Default::default());
+    // let mut battery_pin = p.PB0;
+
+    let mut line_ll_pin = p.PA7;
+    let mut line_lc_pin = p.PA6;
+    let mut line_rc_pin = p.PA1;
+    let mut line_rr_pin = p.PA0;
 
     let buzzer_pin = PwmPin::new(p.PA4, OutputType::PushPull);
     let mut buzzer_pwm_timer = SimplePwm::new(
@@ -118,17 +123,24 @@ async fn main(_spawner: Spawner) {
             buf: [0; 128],
             len: 0,
         };
-        let raw_sw_adc = adc2.blocking_read(
-            &mut sw_pin,
-            SampleTime::CYCLES12_5,
-        );
-        let swst:SwitchState = classify_switch(raw_sw_adc);
-        let raw_battery_adc = adc1.blocking_read(
-            &mut battery_pin,
-            SampleTime::CYCLES12_5,
-        );
-        let voltage = battery_voltage(raw_battery_adc);
-        write!(tbf, "count = {}, {}, sw = {:?}, battery = {:.3}V({})\r\n", count, raw_sw_adc, swst, voltage, raw_battery_adc).expect("String is over length...");
+        // let raw_sw_adc = adc2.blocking_read(
+        //     &mut sw_pin,
+        //     SampleTime::CYCLES12_5,
+        // );
+        // let swst:SwitchState = classify_switch(raw_sw_adc);
+        // let raw_battery_adc = adc1.blocking_read(
+        //     &mut battery_pin,
+        //     SampleTime::CYCLES12_5,
+        // );
+        // let voltage = battery_voltage(raw_battery_adc);
+        let line: [u16; 4] = [
+            adc2.blocking_read(&mut line_ll_pin,SampleTime::CYCLES12_5),
+            adc2.blocking_read(&mut line_lc_pin,SampleTime::CYCLES12_5),
+            adc2.blocking_read(&mut line_rc_pin,SampleTime::CYCLES12_5),
+            adc2.blocking_read(&mut line_rr_pin,SampleTime::CYCLES12_5),
+        ];
+        // write!(tbf, "count = {}, {}, sw = {:?}, battery = {:.3}V({})\r\n", count, raw_sw_adc, swst, voltage, raw_battery_adc).expect("String is over length...");
+        write!(tbf, "count = {}, line = {:?}\r\n", count, line).expect("String is over length...");
         tx.blocking_write(&tbf.buf[..tbf.len]).expect("USART2 write failed...");
         count = count.wrapping_add(1);
         blink(&mut led).await;
@@ -142,16 +154,16 @@ async fn blink(led: &mut Output<'_>) {
     Timer::after(Duration::from_millis(375)).await;
 }
 
-fn classify_switch(raw_sw_adc: u16) -> SwitchState {
-    match raw_sw_adc {
-        2658..=3006 => SwitchState::Both,
-        3007..=3338 => SwitchState::Sw2,
-        3339..=3776 => SwitchState::Sw1,
-        3777..=4095 => SwitchState::Released,
-        _  => SwitchState::Invalid,
-    }
-}
+// fn classify_switch(raw_sw_adc: u16) -> SwitchState {
+//     match raw_sw_adc {
+//         2658..=3006 => SwitchState::Both,
+//         3007..=3338 => SwitchState::Sw2,
+//         3339..=3776 => SwitchState::Sw1,
+//         3777..=4095 => SwitchState::Released,
+//         _  => SwitchState::Invalid,
+//     }
+// }
 
-fn battery_voltage(raw_battery_adc: u16) -> f32 {
-    f32::from(raw_battery_adc) * BATTERY_ADC_GAIN + BATTERY_ADC_OFFSET
-}
+// fn battery_voltage(raw_battery_adc: u16) -> f32 {
+//     f32::from(raw_battery_adc) * BATTERY_ADC_GAIN + BATTERY_ADC_OFFSET
+// }
