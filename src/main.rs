@@ -3,9 +3,11 @@
 
 use core::fmt::Write;
 use embassy_executor::Spawner;
-use embassy_stm32::gpio::{Level, Output, Speed};
+use embassy_stm32::gpio::{Level, Output, OutputType, Speed};
 use embassy_stm32::usart::{Config as UartConfig, UartTx};
 use embassy_stm32::adc::{Adc, SampleTime};
+use embassy_stm32::timer::simple_pwm::{PwmPin, SimplePwm};
+use embassy_stm32::time::Hertz;
 use embassy_time::{Duration, Timer};
 use panic_probe as _;
 
@@ -79,6 +81,37 @@ async fn main(_spawner: Spawner) {
     let mut sw_pin = p.PA5;
     let mut adc1 = Adc::new(p.ADC1, Default::default());
     let mut battery_pin = p.PB0;
+
+    let buzzer_pin = PwmPin::new(p.PA4, OutputType::PushPull);
+    let mut buzzer_pwm_timer = SimplePwm::new(
+        p.TIM3,
+        None,
+        Some(buzzer_pin),
+        None,
+        None,
+        Hertz(1000),
+        Default::default(),
+    );
+    let tones: [(u32, u8, u64); 4] = [
+        (1000, 50, 200),
+        (440, 25, 800),
+        (2000, 50, 200),
+        (880, 75, 100),
+    ];
+
+    for (i, (freq, duty, duration)) in tones.into_iter().enumerate() {
+        // 音と音の間の待ち時間
+        if i > 0 {
+            Timer::after(Duration::from_millis(100)).await;
+        }
+        buzzer_pwm_timer.set_frequency(Hertz(freq));
+        let mut buzzer = buzzer_pwm_timer.ch2();
+        buzzer.set_duty_cycle_percent(duty);
+        buzzer.enable();
+        Timer::after(Duration::from_millis(duration)).await;
+        buzzer.disable();
+    }
+
     let mut count : u16 = 0;
     loop {
         let mut tbf = TxBuf {

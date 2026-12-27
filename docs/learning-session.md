@@ -1,13 +1,44 @@
 # 学習の引き継ぎ
 
-2026-12-27 更新。Step 2-4 完了。補足も完了。次は Step 2-5 ブザー PWM。未回答の設問なし。
+2026-12-27 更新。Step 2-5 完了。次は Step 2-6 ラインセンサー。未回答の設問なし。src/main.rs は4要素の配列を反復し CH2 を毎回借用。cargo build --locked --offline 成功、警告なし。本人が複数音を確認。波形・時間の実測、発音後の LED・UART は未確認。
 
 基板シルクに準拠。2回の実測で未押下4064～4070、SW1 3483～3488、SW2 3190～3193、両押し2820～2824。C版と単押し名称が逆。TxBuf は128バイトで表示最大36バイト。
 
 ## 次にすること
 
 1. [学習計画](learning-plan.md) と [main.rs](../src/main.rs) を照合する。共有確認だけなら現在地、前回の測定値、次の作業を答えて終了する。
-2. C 版の tim.c と buzzer.c、ピン表で TIM3 CH2 と PA4 の設定を確認する。
+2. C 版とピン表でラインセンサーの ADC2 設定、読み取り順と既存のスイッチ入力との併用を確認する。
+
+## Step 2-5 実習3 問3
+
+既存の `buzzer.disable();` の直後に次を追加すると仮定。ch2 と set_frequency はどちらも &mut self を取る。
+
+```rust
+buzzer_pwm_timer.set_frequency(Hertz(2000));
+buzzer.set_duty_cycle_percent(25);
+```
+
+可変借用の競合を正しく予想。変更後に元の buzzer を再使用するため借用が続く。disable 自体は借用を終了させない。
+
+## Step 2-5 実習2 問2
+
+embassy-stm32 0.6.0。TIM3 CH2、PA4 のみ使用。各 ch は Option。PwmPin の型引数 T、C はタイマーとチャンネル。TimerPin<T, C> が必要。
+
+```rust
+let pin = PwmPin::new(p.PA4, OutputType::PushPull);
+let mut pwm = SimplePwm::new(p.TIM3, ___, ___, ___, ___, Hertz(1000), Default::default());
+```
+
+- Q2-1 CH1～CH4 の空欄を Some と None で埋める。
+- Q2-2 同じ pin を CH2 の代わりに CH1 の引数に置くとコンパイルできるか。理由は？
+
+## Step 2-5 問1
+
+TIM3 入力 170 MHz、PSC = 169。分周比は PSC + 1。上向きに 0 から ARR まで数え、CNT < CCR2 の間 High。C 版は発音時に ARR = periodUs - 1、CCR2 = periodUs / 2 とする。
+
+- Q1-1 分周後 1 MHz、1カウント 1 µs は正解。
+- Q1-2 1 kHz のとき periodUs = 1000、ARR = 999 で正解。
+- Q1-3 50% と 25% に 499、249 と回答。比較値から 1 を引く誤りを解説し、500、250 に訂正。CCR2 のみの変更では Duty が変わり周波数は一定と正答。
 
 ## Step 2-4 実習2（完了）
 
