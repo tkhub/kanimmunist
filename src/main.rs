@@ -45,7 +45,7 @@ enum SwitchState {
 }
 
 const BATTERY_ADC_GAIN: f32 = 0.002426;
-const BATTERY_ADC_OFFSET: f32 = 0.167;
+const BATTERY_ADC_OFFSET: f32 = 0.0;
 
 
 #[embassy_executor::main]
@@ -95,7 +95,7 @@ async fn main(_spawner: Spawner) {
             SampleTime::CYCLES12_5,
         );
         let voltage = battery_voltage(raw_battery_adc);
-        write!(tbf, "count = {}, {}, sw = {:?}, battery = {}V({})\r\n", count, raw_sw_adc, swst, voltage, raw_battery_adc).expect("String is over length...");
+        write!(tbf, "count = {}, {}, sw = {:?}, battery = {:.3}V({})\r\n", count, raw_sw_adc, swst, voltage, raw_battery_adc).expect("String is over length...");
         tx.blocking_write(&tbf.buf[..tbf.len]).expect("USART2 write failed...");
         count = count.wrapping_add(1);
         blink(&mut led).await;
