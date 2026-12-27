@@ -44,6 +44,10 @@ enum SwitchState {
     Invalid,
 }
 
+const BATTERY_ADC_GAIN: f32 = 0.002426;
+const BATTERY_ADC_OFFSET: f32 = 0.167;
+
+
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) {
     let mut config = embassy_stm32::Config::default();
@@ -71,20 +75,27 @@ async fn main(_spawner: Spawner) {
     let mut tx = tx_result.expect("USART initialization failed...");
     tx.blocking_write(b"Hello, Rust!\r\n").expect("USART2 write failed...");
 
-    let mut adc = Adc::new(p.ADC2, Default::default());
+    let mut adc2 = Adc::new(p.ADC2, Default::default());
     let mut sw_pin = p.PA5;
+    let mut adc1 = Adc::new(p.ADC1, Default::default());
+    let mut battery_pin = p.PB0;
     let mut count : u16 = 0;
     loop {
         let mut tbf = TxBuf {
             buf: [0; 128],
             len: 0,
         };
-        let raw_sw_adc = adc.blocking_read(
+        let raw_sw_adc = adc2.blocking_read(
             &mut sw_pin,
             SampleTime::CYCLES12_5,
         );
         let swst:SwitchState = classify_switch(raw_sw_adc);
-        write!(tbf, "count = {}, {}, sw = {:?}\r\n", count, raw_sw_adc, swst).expect("String is over length...");
+        let raw_battery_adc = adc1.blocking_read(
+            &mut battery_pin,
+            SampleTime::CYCLES12_5,
+        );
+        let voltage = battery_voltage(raw_battery_adc);
+        write!(tbf, "count = {}, {}, sw = {:?}, battery = {}V({})\r\n", count, raw_sw_adc, swst, voltage, raw_battery_adc).expect("String is over length...");
         tx.blocking_write(&tbf.buf[..tbf.len]).expect("USART2 write failed...");
         count = count.wrapping_add(1);
         blink(&mut led).await;
@@ -106,4 +117,8 @@ fn classify_switch(raw_sw_adc: u16) -> SwitchState {
         3777..=4095 => SwitchState::Released,
         _  => SwitchState::Invalid,
     }
+}
+
+fn battery_voltage(raw_battery_adc: u16) -> f32 {
+    f32::from(raw_battery_adc) * BATTERY_ADC_GAIN + BATTERY_ADC_OFFSET
 }
