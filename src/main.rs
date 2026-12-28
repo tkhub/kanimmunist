@@ -108,11 +108,9 @@ async fn main(_spawner: Spawner) {
         Hertz(1000),
         Default::default(),
     );
-    let tones: [(u32, u8, u64); 4] = [
-        (1000, 50, 200),
-        (440, 25, 800),
-        (2000, 50, 200),
-        (880, 75, 100),
+    let tones: [(u32, u8, u64); _] = [
+        (1000, 50, 100),
+        (2000, 50, 100),
     ];
 
     for (i, (freq, duty, duration)) in tones.into_iter().enumerate() {
