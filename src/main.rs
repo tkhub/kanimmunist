@@ -37,6 +37,7 @@ impl core::fmt::Write for TxBuf {
     }
 }
 
+// ラインセンサ・マーカのデバッグに不要なためコメントアウト
 // #[derive(Debug)]
 // enum SwitchState {
 //     Released,
@@ -46,9 +47,14 @@ impl core::fmt::Write for TxBuf {
 //     Invalid,
 // }
 
+// ラインセンサ・マーカのデバッグに不要なためコメントアウト
 // const BATTERY_ADC_GAIN: f32 = 0.002426;
 // const BATTERY_ADC_OFFSET: f32 = 0.0;
 
+struct MarkerRaw {
+    left: u16,
+    right: u16,
+}
 
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) {
@@ -78,6 +84,7 @@ async fn main(_spawner: Spawner) {
     tx.blocking_write(b"Hello, Rust!\r\n").expect("USART2 write failed...");
 
     let mut adc2 = Adc::new(p.ADC2, Default::default());
+    // ラインセンサ・マーカのデバッグに不要なためコメントアウト
     // let mut sw_pin = p.PA5;
     // let mut adc1 = Adc::new(p.ADC1, Default::default());
     // let mut battery_pin = p.PB0;
@@ -86,6 +93,10 @@ async fn main(_spawner: Spawner) {
     let mut line_lc_pin = p.PA6;
     let mut line_rc_pin = p.PA1;
     let mut line_rr_pin = p.PA0;
+
+    let mut adc1 = Adc::new(p.ADC1, Default::default());
+    let mut left_pin = p.PF0;
+    let mut right_pin = p.PF1;
 
     let buzzer_pin = PwmPin::new(p.PA4, OutputType::PushPull);
     let mut buzzer_pwm_timer = SimplePwm::new(
@@ -123,6 +134,7 @@ async fn main(_spawner: Spawner) {
             buf: [0; 128],
             len: 0,
         };
+        // ラインセンサ・マーカのデバッグに不要なためコメントアウト
         // let raw_sw_adc = adc2.blocking_read(
         //     &mut sw_pin,
         //     SampleTime::CYCLES12_5,
@@ -139,8 +151,22 @@ async fn main(_spawner: Spawner) {
             adc2.blocking_read(&mut line_rc_pin,SampleTime::CYCLES12_5),
             adc2.blocking_read(&mut line_rr_pin,SampleTime::CYCLES12_5),
         ];
+
+        // let left = adc1.blocking_read(
+        //     &mut left_pin,
+        //     SampleTime::CYCLES12_5,
+        // );
+        // let right = adc2.blocking_read(
+        //     &mut right_pin,
+        //     SampleTime::CYCLES12_5,
+        // );
+        let markers = MarkerRaw {
+            left: adc1.blocking_read(&mut left_pin, SampleTime::CYCLES12_5),
+            right: adc2.blocking_read(&mut right_pin, SampleTime::CYCLES12_5),
+        };
+        // ラインセンサ・マーカのデバッグに不要なためコメントアウト
         // write!(tbf, "count = {}, {}, sw = {:?}, battery = {:.3}V({})\r\n", count, raw_sw_adc, swst, voltage, raw_battery_adc).expect("String is over length...");
-        write!(tbf, "count = {}, line = {:?}\r\n", count, line).expect("String is over length...");
+        write!(tbf, "count = {}, line = {:?}, marker = ({},{}) \r\n", count, line, markers.left, markers.right).expect("String is over length...");
         tx.blocking_write(&tbf.buf[..tbf.len]).expect("USART2 write failed...");
         count = count.wrapping_add(1);
         blink(&mut led).await;
@@ -154,6 +180,7 @@ async fn blink(led: &mut Output<'_>) {
     Timer::after(Duration::from_millis(375)).await;
 }
 
+// ラインセンサ・マーカのデバッグに不要なためコメントアウト
 // fn classify_switch(raw_sw_adc: u16) -> SwitchState {
 //     match raw_sw_adc {
 //         2658..=3006 => SwitchState::Both,
@@ -164,6 +191,7 @@ async fn blink(led: &mut Output<'_>) {
 //     }
 // }
 
+// ラインセンサ・マーカのデバッグに不要なためコメントアウト
 // fn battery_voltage(raw_battery_adc: u16) -> f32 {
 //     f32::from(raw_battery_adc) * BATTERY_ADC_GAIN + BATTERY_ADC_OFFSET
 // }

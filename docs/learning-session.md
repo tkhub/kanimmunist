@@ -1,13 +1,50 @@
 # 学習の引き継ぎ
 
-2026-12-28 更新。Step 2-6 完了。次は 2-7 マーカー。未回答の設問なし。cargo build --locked --offline 成功、警告なし。全面白黒と19 mmテープで LL、LC、RC、RR の順を確認。平均値は学習計画に記録。
+2026-12-28 更新。Step 2-7 完了。次は 2-8。必須の未回答問題なし。前回 Step 2-6 は全面白黒と19 mmテープで LL、LC、RC、RR の順を確認。平均値は学習計画に記録。
 
 基板シルクに準拠。2回の実測で未押下4064～4070、SW1 3483～3488、SW2 3190～3193、両押し2820～2824。C版と単押し名称が逆。TxBuf は128バイトで表示最大36バイト。
 
 ## 次にすること
 
 1. [学習計画](learning-plan.md) と [main.rs](../src/main.rs) を照合する。共有確認だけなら現在地、前回の測定値、次の作業を答えて終了する。
-2. src/main.rs ではスイッチと電圧処理、ADC1 初期化がコメントアウト中。C 版とピン表で左 PF0（ADC1）、右 PF1（ADC2）を照合し、ADC1 初期化を戻して ADC2 は共用する。実機で左右を個別に確認し、測定値を構造体にまとめる。
+2. C 版とピン表で左 TIM1、右 TIM4 のエンコーダ設定を確認し、手回しで方向と16ビットの折り返しを学ぶ。PC の接続は再確認。スイッチと電圧はコメントアウト中。起動音変更は別作業として未コミット。
+
+## Step 2-7 問2（両問正解）
+
+左右を u16 で定義し、left: left、right: right で初期化、marker.right で取得。省略記法を紹介。実習2完了。src/main.rs で MarkerRaw の各フィールドに blocking_read の結果を直接格納し、markers.left と markers.right を表示。cargo build --locked --offline 警告なしで成功。本人が実機で従来と同じ UART 表示を確認。任意の復習は u16 の left を MarkerRaw { left, right } に渡した後、let a = left; let b = marker.left; が通るか（未回答）。
+
+補足。CYCLES12_5 の単独 import は削除済み。cargo build --locked --offline が警告なしで成功。rust-analyzer の補完確定時の自動 import は既定で有効。今回の追加原因は未確定。設定変更なし。
+
+左右の生値 left、right は u16。Q2-1 フィールドの型を、Q2-2 初期化と右の値を取り出す式を埋める。
+
+```rust
+struct MarkerRaw {
+    left: ___,
+    right: ___,
+}
+// ループ内
+let marker = MarkerRaw { left: ___, right: ___ };
+let r = ___;
+```
+
+## Step 2-7 問1（回答済み）
+
+- Q1-1 PF0、PF1 と可変借用は正解。ピンでメソッドを呼んでいたため、左は adc1、右は adc2 で呼ぶと説明。
+- Q1-2 コンパイル不可は正解。多重借用と回答したため、p.ADC2 のムーブと読み取り時の一時的な可変借用を区別した。
+- 実習1完了。C 版とピン表、src/main.rs を照合。左 PF0 は ADC1、右 PF1 はラインと ADC2 を共用。本人の UART 実測は黒（32～34、52～54）、左白（482～528、49～52）、右白（34～37、327～518）。走行時は未確認。cargo build --locked --offline 成功、6行目の CYCLES12_5 未使用警告1件。
+
+既存の adc2 を使い、adc1 の初期化を戻した前提。今回は両方ともラインと同じサンプル時間で順に読む。
+
+```rust
+let mut left_pin = p.___;
+let mut right_pin = p.___;
+// ループ内
+let left = ___.blocking_read(&mut left_pin, SampleTime::CYCLES12_5);
+let right = ___.blocking_read(&mut right_pin, SampleTime::CYCLES12_5);
+```
+
+- Q1-1 空欄4つを埋める。
+- Q1-2 ライン用に既に Adc::new(p.ADC2, Default::default()) を呼んでいる。右用に同じ式をもう一度書くとコンパイルできるか。所有権から説明する。
 
 ## Step 2-6 問1
 
