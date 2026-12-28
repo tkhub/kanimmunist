@@ -5,8 +5,10 @@ use core::fmt::Write;
 use embassy_executor::Spawner;
 use embassy_stm32::gpio::{Level, Output, OutputType, Speed};
 use embassy_stm32::usart::{Config as UartConfig, UartTx};
-use embassy_stm32::adc::{Adc, SampleTime};
+// エンコーダのデバッグに不要なためコメントアウト
+// use embassy_stm32::adc::{Adc, SampleTime};
 use embassy_stm32::timer::simple_pwm::{PwmPin, SimplePwm};
+use embassy_stm32::timer::qei::Qei;
 use embassy_stm32::time::Hertz;
 use embassy_time::{Duration, Timer};
 use panic_probe as _;
@@ -51,10 +53,11 @@ impl core::fmt::Write for TxBuf {
 // const BATTERY_ADC_GAIN: f32 = 0.002426;
 // const BATTERY_ADC_OFFSET: f32 = 0.0;
 
-struct MarkerRaw {
-    left: u16,
-    right: u16,
-}
+// エンコーダのデバッグに不要なためコメントアウト
+// struct MarkerRaw {
+//     left: u16,
+//     right: u16,
+// }
 
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) {
@@ -83,20 +86,22 @@ async fn main(_spawner: Spawner) {
     let mut tx = tx_result.expect("USART initialization failed...");
     tx.blocking_write(b"Hello, Rust!\r\n").expect("USART2 write failed...");
 
-    let mut adc2 = Adc::new(p.ADC2, Default::default());
+    // エンコーダのデバッグに不要なためコメントアウト
+    // let mut adc2 = Adc::new(p.ADC2, Default::default());
     // ラインセンサ・マーカのデバッグに不要なためコメントアウト
     // let mut sw_pin = p.PA5;
     // let mut adc1 = Adc::new(p.ADC1, Default::default());
     // let mut battery_pin = p.PB0;
 
-    let mut line_ll_pin = p.PA7;
-    let mut line_lc_pin = p.PA6;
-    let mut line_rc_pin = p.PA1;
-    let mut line_rr_pin = p.PA0;
+    // エンコーダのデバッグに不要なためコメントアウト
+    // let mut line_ll_pin = p.PA7;
+    // let mut line_lc_pin = p.PA6;
+    // let mut line_rc_pin = p.PA1;
+    // let mut line_rr_pin = p.PA0;
 
-    let mut adc1 = Adc::new(p.ADC1, Default::default());
-    let mut left_pin = p.PF0;
-    let mut right_pin = p.PF1;
+    // let mut adc1 = Adc::new(p.ADC1, Default::default());
+    // let mut left_pin = p.PF0;
+    // let mut right_pin = p.PF1;
 
     let buzzer_pin = PwmPin::new(p.PA4, OutputType::PushPull);
     let mut buzzer_pwm_timer = SimplePwm::new(
@@ -126,6 +131,20 @@ async fn main(_spawner: Spawner) {
         buzzer.disable();
     }
 
+    let encoder_l = Qei::new(
+        p.TIM1,
+        p.PA8,
+        p.PA9,
+        Default::default(),
+    );
+
+    let encoder_r = Qei::new(
+        p.TIM4,
+        p.PA11,
+        p.PA12,
+        Default::default(),
+    );
+
     let mut count : u16 = 0;
     loop {
         let mut tbf = TxBuf {
@@ -143,12 +162,14 @@ async fn main(_spawner: Spawner) {
         //     SampleTime::CYCLES12_5,
         // );
         // let voltage = battery_voltage(raw_battery_adc);
-        let line: [u16; 4] = [
-            adc2.blocking_read(&mut line_ll_pin,SampleTime::CYCLES12_5),
-            adc2.blocking_read(&mut line_lc_pin,SampleTime::CYCLES12_5),
-            adc2.blocking_read(&mut line_rc_pin,SampleTime::CYCLES12_5),
-            adc2.blocking_read(&mut line_rr_pin,SampleTime::CYCLES12_5),
-        ];
+
+        // エンコーダのデバッグに不要なためコメントアウト
+        // let line: [u16; 4] = [
+        //     adc2.blocking_read(&mut line_ll_pin,SampleTime::CYCLES12_5),
+        //     adc2.blocking_read(&mut line_lc_pin,SampleTime::CYCLES12_5),
+        //     adc2.blocking_read(&mut line_rc_pin,SampleTime::CYCLES12_5),
+        //     adc2.blocking_read(&mut line_rr_pin,SampleTime::CYCLES12_5),
+        // ];
 
         // let left = adc1.blocking_read(
         //     &mut left_pin,
@@ -158,13 +179,21 @@ async fn main(_spawner: Spawner) {
         //     &mut right_pin,
         //     SampleTime::CYCLES12_5,
         // );
-        let markers = MarkerRaw {
-            left: adc1.blocking_read(&mut left_pin, SampleTime::CYCLES12_5),
-            right: adc2.blocking_read(&mut right_pin, SampleTime::CYCLES12_5),
-        };
+
+        // エンコーダのデバッグに不要なためコメントアウト
+        // let markers = MarkerRaw {
+        //     left: adc1.blocking_read(&mut left_pin, SampleTime::CYCLES12_5),
+        //     right: adc2.blocking_read(&mut right_pin, SampleTime::CYCLES12_5),
+        // };
+
         // ラインセンサ・マーカのデバッグに不要なためコメントアウト
         // write!(tbf, "count = {}, {}, sw = {:?}, battery = {:.3}V({})\r\n", count, raw_sw_adc, swst, voltage, raw_battery_adc).expect("String is over length...");
-        write!(tbf, "count = {}, line = {:?}, marker = ({},{}) \r\n", count, line, markers.left, markers.right).expect("String is over length...");
+        // エンコーダのデバッグに不要なためコメントアウト
+        // write!(tbf, "count = {}, line = {:?}, marker = ({},{}) \r\n", count, line, markers.left, markers.right).expect("String is over length...");
+        
+        let count_l = encoder_l.count();
+        let count_r = encoder_r.count();
+        write!(tbf, "count = {},  enc = ({},{})\r\n", count, count_l, count_r ).expect("String is over length...");
         tx.blocking_write(&tbf.buf[..tbf.len]).expect("USART2 write failed...");
         count = count.wrapping_add(1);
         blink(&mut led).await;
