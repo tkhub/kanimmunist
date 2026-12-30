@@ -1,13 +1,59 @@
 # 学習の引き継ぎ
 
-2026-12-29 更新。Step 2-8 完了。次は 2-9。未回答の必須問題なし。Step 2-7 完了後の起動音変更も 783547b でコミット済み。
+2026-12-31 更新。Step 2-9 完了。次は 2-10 UART 受信。未回答の設問なし。
 
 基板シルクに準拠。2回の実測で未押下4064～4070、SW1 3483～3488、SW2 3190～3193、両押し2820～2824。C版と単押し名称が逆。TxBuf は128バイトで表示最大36バイト。
 
 ## 次にすること
 
 1. [学習計画](learning-plan.md) と [main.rs](../src/main.rs) を照合する。共有確認だけなら現在地、前回の測定値、次の作業を答えて終了する。
-2. Step 2-9 は C 版とピン表でモーターの PWM、方向、停止条件を先に確認する。未確認の出力条件は実装前に本人に確認する。
+2. G431 とドライバの制御ピンは直結と本人確認。公式メイン基板 Rev.1.0 の U2 DRV8835 は MODE が 3.3 V（実機未実測）。TI 表4で PHASE/ENABLE モードの ENABLE Low はブレーキ。公式図の Nucleo は F303K8 なので G431 は D0/D12/D10/D11 とピン表で照合。
+
+3. src/main.rs は SW1 で右輪を駆動する状態。次の実習は駆動処理を切り離して PA3 と C 版 UART 受信処理を確認する。
+
+## Step 2-9 実習5-3（完了）
+
+SW1 待ち後に左右の初期値を取得。右 PB6 Low、10%・500 ms 設定で本人が前進と停止を確認。右3回の差分は停止指令直後 −360、−362、−361、安定後 −372、−374、−374。左は全回0。cargo build --locked --offline 成功、motor_l_dir の unused_mut と unused_variables。左右同時駆動と逆方向の駆動は未確認。
+
+## Step 2-9 実習5-2
+
+logs/motors/teraterm.log の5回すべて左差分は負。左10%・500 ms 設定。停止指令直後から最後まで左はさらに4、11、12、12、12カウント減少。右は各回の停止後の表示中に変化なし。初回の差の理由は未確認。src/main.rs の prev_l が SW1 待ち前なので駆動直前に再取得し、必要なら停止後の値を別に記録。右前進は PB6 Low、左0%を維持する予定。cargo build --locked --offline 成功、motor_r_dir に未使用関連警告2件。右駆動は未実施。
+
+## Step 2-9 実習5-1 当時の記録
+
+src/main.rs に Released → Sw1 の待ち、待機表示、51周ごとのドット、開始表示を追加。本人から動作良好との報告。SW2・押したままのリセットは個別結果未報告。cargo build --locked --offline 成功、左右 DIR の警告4件。判定は各1サンプル。待機用 count が通常表示にも残る。
+
+次は SW1 待ちの後、通常ループ前で左だけ10%を500 ms（案）で1回、直後に0%へ戻してから差分を表示。右は0%維持。まずビルドのみ。駆動中に UART やデバッグ停止を挟まない。
+
+## Step 2-9 実習4完了、実習5-1開始時の記録
+
+src/main.rs で左右 Duty 0% 設定後に両 CH1 を有効化。本人がブレーキと停止継続を確認。PB4・PB5 の波形は未報告。cargo build --locked --offline 成功、左右 DIR の未使用関連警告4件。非ゼロ出力は未実施。
+
+Q5-1 set_high()、Q5-2 負で正解。始動 Duty は不明。本人提案の左10%、右0%で短時間1回を予定。時間は未決定。まず両側0%で ADC2・PA5 と SwitchState、classify_switch を復帰。エンコーダ初期化後、通常ループ前に未押下→SW1単押しの順で待ち、UART カウント開始を確認。押したまま起動と SW2 で開始しないことも確認。変更後のビルド・実機確認は未実施。
+
+## Step 2-9 実習3完了
+
+src/main.rs で右 PB6 Low、TIM17_CH1 PB5 も 20 kHz、Duty 0%。左右とも未有効。cargo build --locked --offline 成功。左右 DIR の unused_mut と unused_variables 計4件。書き込みなし。次は両側の Duty 0% 設定後に motor_l.enable() と motor_r.enable() を追加し再ビルド。車輪を浮かせ、起動時の動きと PB4・PB5 の Low を確認。非ゼロ出力は未実施。
+
+## Step 2-9 実習2（ビルド成功）
+
+src/main.rs で PA10 Low、PB4 TIM16_CH1 の Duty 0% を確認。cargo build --locked --offline 成功。motor_l_dir に unused_mut と unused_variables。実機未確認。補足問題は Duty 0% でも計数継続と正答。disable も計数継続で CC1E のみ解除し、Low 駆動と異なると説明。次は右 PB6・PB5 TIM17_CH1 も同様に初期化し、enable・書き込みなしでビルド。
+
+src/main.rs の motor_l_pin の前で PA10 を C 版 GPIO 初期値 Low に設定。motor_l_pwm 初期化後に ch1() で可変借用し Duty 0% に設定。enable、書き込みなしでビルドのみ。右側と起動時の状態確認は後続。
+
+## Step 2-9 実習1（完了）
+
+本人と Codex がビルド成功を確認。motor_l_pwm に unused_mut と unused_variables の警告。実機未確認。
+
+左 TIM16・PB4 を SimplePwm::new の CH1 に指定し、Hertz(20_000) で初期化。enable せず cargo build --locked --offline のみ。書き込みなし。Embassy 0.6.0 で TIM16/17 は TIM_1CH_CMP、GeneralInstance4Channel を実装。
+
+## Step 2-9 問1（全問正解）
+
+42.5 MHz、20 kHz、Low と回答。
+
+C 版 Core/Src と usercodes/sac/motor を照合。左 PB4 TIM16_CH1・PA10 DIR、右 PB5 TIM17_CH1・PB6 DIR。GPIO 初期化時は両 DIR Low。CCR=0 で PWM 開始後、motorsInit のゼロ指令では左 High、右 Low。実機の停止条件は未確認。
+
+タイマー入力 170 MHz、PSC=3、ARR=2124、上向き、PWM1、High 有効。Q1-1 分周後のクロックは何 MHz か。Q1-2 PWM 周波数は何 kHz か。Q1-3 CCR=0 のとき PWM ピンは High と Low のどちらか。分周比は PSC+1、CNT は 0～ARR、CNT < CCR の間 High。
 
 ## Step 2-8 実習1（完了）
 

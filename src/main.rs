@@ -5,8 +5,7 @@ use core::fmt::Write;
 use embassy_executor::Spawner;
 use embassy_stm32::gpio::{Level, Output, OutputType, Speed};
 use embassy_stm32::usart::{Config as UartConfig, UartTx};
-// エンコーダのデバッグに不要なためコメントアウト
-// use embassy_stm32::adc::{Adc, SampleTime};
+use embassy_stm32::adc::{Adc, SampleTime};
 use embassy_stm32::timer::simple_pwm::{PwmPin, SimplePwm};
 use embassy_stm32::timer::qei::Qei;
 use embassy_stm32::time::Hertz;
@@ -39,15 +38,14 @@ impl core::fmt::Write for TxBuf {
     }
 }
 
-// ラインセンサ・マーカのデバッグに不要なためコメントアウト
-// #[derive(Debug)]
-// enum SwitchState {
-//     Released,
-//     Sw1,
-//     Sw2,
-//     Both,
-//     Invalid,
-// }
+#[derive(Debug)]
+enum SwitchState {
+    Released,
+    Sw1,
+    Sw2,
+    Both,
+    Invalid,
+}
 
 // ラインセンサ・マーカのデバッグに不要なためコメントアウト
 // const BATTERY_ADC_GAIN: f32 = 0.002426;
@@ -86,10 +84,9 @@ async fn main(_spawner: Spawner) {
     let mut tx = tx_result.expect("USART initialization failed...");
     tx.blocking_write(b"Hello, Rust!\r\n").expect("USART2 write failed...");
 
-    // エンコーダのデバッグに不要なためコメントアウト
-    // let mut adc2 = Adc::new(p.ADC2, Default::default());
+    let mut adc2 = Adc::new(p.ADC2, Default::default());
+    let mut sw_pin = p.PA5;
     // ラインセンサ・マーカのデバッグに不要なためコメントアウト
-    // let mut sw_pin = p.PA5;
     // let mut adc1 = Adc::new(p.ADC1, Default::default());
     // let mut battery_pin = p.PB0;
 
@@ -102,6 +99,49 @@ async fn main(_spawner: Spawner) {
     // let mut adc1 = Adc::new(p.ADC1, Default::default());
     // let mut left_pin = p.PF0;
     // let mut right_pin = p.PF1;
+
+    let mut motor_l_dir = Output::new(
+        p.PA10,
+        Level::Low,
+        Speed::Low,
+    );
+    let mut motor_r_dir = Output::new(
+        p.PB6,
+        Level::Low,
+        Speed::Low,
+    );
+    let motor_l_pin = PwmPin::new(
+        p.PB4,
+        OutputType::PushPull,
+    );
+    let motor_r_pin = PwmPin::new(
+        p.PB5,
+        OutputType::PushPull,
+    );
+    let mut motor_l_pwm = SimplePwm::new(
+        p.TIM16,
+        Some(motor_l_pin),
+        None,
+        None,
+        None,
+        Hertz(20_000),
+        Default::default(),
+    );
+    let mut motor_l = motor_l_pwm.ch1();
+    motor_l.set_duty_cycle_percent(0);
+    let mut motor_r_pwm = SimplePwm::new(
+        p.TIM17,
+        Some(motor_r_pin),
+        None,
+        None,
+        None,
+        Hertz(20_000),
+        Default::default(),
+    );
+    let mut motor_r = motor_r_pwm.ch1();
+    motor_r.set_duty_cycle_percent(0);
+    motor_l.enable();
+    motor_r.enable();
 
     let buzzer_pin = PwmPin::new(p.PA4, OutputType::PushPull);
     let mut buzzer_pwm_timer = SimplePwm::new(
@@ -146,6 +186,76 @@ async fn main(_spawner: Spawner) {
     );
 
     let mut count : u16 = 0;
+    // Usage Message
+    {
+        let mut tbf = TxBuf {
+            buf: [0; 128],
+            len: 0,
+        };
+        write!(tbf, "[motor test 2] wait for sw1").expect("String is over length...");
+        tx.blocking_write(&tbf.buf[..tbf.len]).expect("USART2 write failed...");
+    }
+    // wait for SW1 Release
+    loop {
+        let rawsw = adc2.blocking_read(
+            &mut sw_pin,
+            SampleTime::CYCLES12_5,
+        );
+        let swst = classify_switch(rawsw);
+        if matches!(swst, SwitchState::Released) {
+            break;
+        }
+        Timer::after(Duration::from_millis(10)).await;
+    }
+    // wait SW1 Push
+    loop {
+        let mut tbf = TxBuf {
+            buf: [0; 128],
+            len: 0,
+        };
+        let rawsw = adc2.blocking_read(
+            &mut sw_pin,
+            SampleTime::CYCLES12_5,
+        );
+        let swst = classify_switch(rawsw);
+        if matches!(swst, SwitchState::Sw1) {
+            write!(tbf, "\r\n[motor test 2] SW1 is ON. Start Motor!\r\n",).expect("String is over length...");
+            tx.blocking_write(&tbf.buf[..tbf.len]).expect("USART2 write failed...");
+            break;
+        }
+        Timer::after(Duration::from_millis(10)).await;
+        if count <= 49 {
+            count += 1;
+        }
+        else {
+            count = 0;
+            write!(tbf, ".",).expect("String is over length...");
+            tx.blocking_write(&tbf.buf[..tbf.len]).expect("USART2 write failed...");
+        }
+    }
+    let prev_l = encoder_l.count();
+    let prev_r = encoder_r.count();
+    {
+        // motor_l_dir.set_high();
+        // motor_l.set_duty_cycle_percent(10);
+        motor_r_dir.set_low();
+        motor_r.set_duty_cycle_percent(10);
+        Timer::after(Duration::from_millis(500)).await;
+        // motor_l.set_duty_cycle_percent(0);
+        motor_r.set_duty_cycle_percent(0);
+    }
+    let now_l = encoder_l.count();
+    let now_r = encoder_r.count();
+    let delta_l = now_l.wrapping_sub(prev_l) as i16;
+    let delta_r = now_r.wrapping_sub(prev_r) as i16;
+    {
+        let mut tbf = TxBuf {
+            buf: [0; 128],
+            len: 0,
+        };
+        write!(tbf, "[motor test 2] test result enc_l = {} - {} = {}, enc_r = {} - {} = {}\r\n", now_l, prev_l, delta_l, now_r, prev_r, delta_r).expect("String is over length...");
+        tx.blocking_write(&tbf.buf[..tbf.len]).expect("USART2 write failed...");
+    }
     loop {
         let mut tbf = TxBuf {
             buf: [0; 128],
@@ -207,16 +317,15 @@ async fn blink(led: &mut Output<'_>) {
     Timer::after(Duration::from_millis(375)).await;
 }
 
-// ラインセンサ・マーカのデバッグに不要なためコメントアウト
-// fn classify_switch(raw_sw_adc: u16) -> SwitchState {
-//     match raw_sw_adc {
-//         2658..=3006 => SwitchState::Both,
-//         3007..=3338 => SwitchState::Sw2,
-//         3339..=3776 => SwitchState::Sw1,
-//         3777..=4095 => SwitchState::Released,
-//         _  => SwitchState::Invalid,
-//     }
-// }
+fn classify_switch(raw_sw_adc: u16) -> SwitchState {
+    match raw_sw_adc {
+        2658..=3006 => SwitchState::Both,
+        3007..=3338 => SwitchState::Sw2,
+        3339..=3776 => SwitchState::Sw1,
+        3777..=4095 => SwitchState::Released,
+        _  => SwitchState::Invalid,
+    }
+}
 
 // ラインセンサ・マーカのデバッグに不要なためコメントアウト
 // fn battery_voltage(raw_battery_adc: u16) -> f32 {
