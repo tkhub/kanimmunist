@@ -1,6 +1,158 @@
 # 学習の引き継ぎ
 
-2026-12-31 更新。Step 2-9 完了。次は 2-10 UART 受信。未回答の設問なし。
+2027-01-01 更新。Step 2-9a 完了。次は 2-10 UART 受信。未回答の設問なし。src/main.rs は SW1 で右輪を10%・500 ms 駆動する。次回は駆動処理を切り離し、C 版とピン表で PA3 の接続と受信設定を確認する。
+
+## Step 2-9a 完了記録
+
+問11全問正解。left のムーブ、motor の非公開、Wheel::stop の公開と可変借用を確認。src/wheel.rs の兄弟モジュール参照を修正し E0583 解消。cargo build --locked --offline と cargo clippy --locked --offline --no-deps 成功、Motor::disable 未使用警告のみ。本人が分割前と同様の実機動作を確認。今回の個別測定値は未報告。以下は途中経過。
+
+問10は6項目とも正解。src/encoder.rs で Encoder、new、read_delta、count を公開し、qei と prev は非公開。cargo build --locked --offline と cargo clippy --locked --offline --no-deps は成功。PwmPin 警告解消、Motor::disable 未使用のみ。次は src/wheel.rs から crate::motor::Motor と crate::encoder::Encoder を参照。フィールドを非公開にし、SW1 待ち後に Wheel::new で生成。ビルドまで。分割後の実機動作は未確認。
+
+### 実習6-3 時点の記録
+
+src/motor.rs に Motor を分割。問9の可否は全問正解。Q9-3、4 は非公開フィールド dir、pwm の参照時に制限されると補足。ビルド・Clippy 成功。motor.rs の PwmPin 未使用と disable 未使用の警告2件。disable は出力無効化前に set_power(0.0) を追加済み。分割後の実機未確認。次は motor.rs の PwmPin のみ削除し、Encoder、new、read_delta、count を公開して src/encoder.rs へ移す。main.rs でも Qei は使用中。
+
+### 実習6-2 時点の記録
+
+src/main.rs で同名フィールドを省略、enable と disable を実装。左右 stop 後に enable。通常ビルドと Clippy は disable 未使用警告のみ（本人了承）。Motor 本体はまだ非公開。分割時に pub struct Motor とし、main.rs に mod motor; と use motor::Motor; を追加。disable は比較値を消去しないので再有効化時に注意。実機未確認。
+
+src/main.rs の Motor::new と左右の初期化を確認。cargo build --locked --offline 警告なし。cargo clippy --locked --offline --no-deps で68～70行に redundant_field_names が3件。Q8-1 は左右の pwm 直接アクセス不可と正答。現在の stop も分割時に公開が必要。Q8-2 は enable で委譲と正答。両輪 stop 後に左右 enable の順を維持。実機未確認。
+
+## 実習6 準備・問7（回答済み）
+
+Q7-1 は use があるので生成可能と回答。最小例で Motor と motor::Motor のどちらも非公開フィールドの直接初期化は E0451 と確認。Q7-2 は new を定義すると正答。公開関連関数経由の最小例は成功。
+
+motor.rs に pub struct Motor を移し、dir、pwm、forward_level を非公開とする。Q7-1 main.rs から Motor { dir: motor_l_dir, pwm: motor_l_pwm, forward_level: Level::High } を生成できるか。Q7-2 フィールドを非公開にしたまま生成するには何を用意するか。ファイル分割はまだ行わない。
+
+## 実習5-2 問3（回答済み）
+
+Q3-1 src/main.rs で Wheel の drive、stop、read_delta、count の委譲と借用・戻り値を確認。Q3-2 モジュール分割時に内部の motor を隠蔽できると正答。cargo build --locked --offline 成功、4メソッド未使用の警告1件。次は main の右駆動・停止と左右の差分・UART 生値取得を Wheel のメソッド経由に置換し、再ビルド。実機未確認。
+
+## 実習5-1 問2（回答済み）
+
+Q2-1 は left が left_wheel に移動するため再使用不可で正解。Q2-2 は PWM がイミュータブルと回答。移動前に left.stop() と left.pwm.ch1() が可変借用を要求し、left_enc は移動前に借用しない点を説明。src/main.rs の左右 Wheel 生成、右の駆動と停止、差分と UART 表示を確認。cargo build --locked --offline 警告なし。次は Wheel のメソッド化を検討。合成後の実機動作は未確認。
+
+## 実習5 問1（両問正解）
+
+M と E を正しく指定。単一の T は左モーターで TIM16 に決まり TIM1 と両立しないと回答。次は src/main.rs で SW1 待ち後の Encoder::new に続いて左右の Wheel を生成。右10%・500 ms と停止、両輪の差分取得と UART 生値表示を Wheel 経由に変更。今回は実装前でビルド・実機確認なし。
+
+左は PWM TIM16 とエンコーダ TIM1、右は TIM17 と TIM4。Q1-1 M を PWM、E をエンコーダのタイマー型として空欄を埋める。Q1-2 両方に同じ型パラメータ T を使うと左輪を構築できない理由は？ 回答のみ。
+
+```rust
+struct Wheel<'d, M: GeneralInstance4Channel, E: GeneralInstance4Channel> {
+    motor: Motor<'d, ___>,
+    encoder: Encoder<'d, ___>,
+}
+```
+
+## 実習4-3 完了
+
+src/main.rs の UART ループで左右の read_delta() と count() を毎回実行。本人が書き込み、生値と差分の変化を実機確認。cargo build --locked --offline 警告なしで成功。以下は修正前の記録。
+
+Q6-1 静止中の2回目の read_delta は0、Q6-2 count は同じ値と正答。src/main.rs の SW1 後の生成、右10%・500 ms、停止直後の差分取得は確認済み。cargo build --locked --offline 成功、count 未使用警告1件。376行目の UART ループは停止直後の差分を繰り返し表示中。次はループ内で left_enc.count() と right_enc.count() を表示し再ビルド。実機未確認。
+
+## 実習4-2 問5（両問正解）
+
+Q5-1 は借用先から所有権を取り出せないと回答。非 Copy の Qei と共有参照自体を区別。src/main.rs の new は count 後に qei を移動。cargo build --locked --offline 成功、未使用警告2件。次は SW1 待ち後に左右の Encoder を生成し read_delta を使用。生値表示には count(&self) を追加。実機未確認。
+
+Q5-1 なぜ new(qei: Qei<'d, T>) の引数を &Qei<'d, T> にしないのか。ヒントは Self { qei, prev } の qei フィールドの型と引数の型を比較すること。
+
+Q5-2 は Encoder::new(encoder_l) の後に encoder_l.count() はムーブ済みで呼べないと正答。
+
+## 実習4-2 問4（回答済み）
+
+Q4-1 は Qei.count() と T を使用。型名・型引数と引数の値 qei を区別し、prev: prev の省略を説明。Q4-2 はコンパイル可と回答。最小例で先に qei を移すと E0382、先にカウントを読めば成功。src/main.rs は未変更、プロジェクトのビルドは未実施。
+
+Q4-1 既存の Encoder の impl 内で、生成時のカウントを初期値にする new の空欄を埋める。Q4-2 先に qei フィールドへ移す Self { qei, prev: qei.count() } はコンパイルできるか。所有権から説明する。
+
+```rust
+fn new(qei: Qei<'d, T>) -> Self {
+    let prev = ___;
+    Self { ___, ___ }
+}
+```
+
+## 実習4-1 問3（両問正解）
+
+初回差分に生成前の移動が含まれるリスクと現在値での初期化を正答。src/main.rs の Encoder と read_delta は cargo build --locked --offline 成功、未使用警告2件。実機未確認。SW1 待ち中の変化を除くには計測開始時に基準を取り直す。
+
+## 実習4 問2（回答済み）
+
+Q2-1 は prev 単独で E0425。now.wrapping_sub(self.prev) as i16 の後に self.prev = now; とする。Q2-2 は先に更新すると常に0で正解。Q2-3 はセミコロンの有無が逆。末尾 delta; は () で E0308、delta なら i16。最小例で確認。次は src/main.rs に Encoder と read_delta の定義のみ追加してビルド。既存の駆動処理は変更せず実機書き込みなし。
+
+Encoder の impl 内で次の空欄を埋める。カウンタは1回だけ読み、前進の符号は補正しない。測定間の変化量の絶対値は32768未満。回答のみ。
+
+```rust
+fn read_delta(&mut self) -> i16 {
+    let now = self.qei.count();
+    let delta = ___.wrapping_sub(___) as i16;
+    self.prev = ___;
+    delta
+}
+```
+
+## 実習4 問1（回答済み）
+
+Q1-1 は u16 で正解。Q1-2 は count が共有借用なので A と回答。prev 更新には B が必要。最小例で &self は E0594、&mut self は成功。プロジェクトのソース変更・ビルドなし。
+
+Qei::count(&self) は u16。Q1-1 次の空欄を埋める。Q1-2 read_delta で差分を返すたびに prev を更新する場合、&self と &mut self のどちらが必要か。理由も答える。
+
+```rust
+struct Encoder<'d, T: GeneralInstance4Channel> {
+    qei: Qei<'d, T>,
+    prev: ___,
+}
+```
+
+## 実習3-3 完了
+
+左右 stop 後に enable、不要な mut を削除。cargo build --locked --offline 警告なしで成功。右10%・500 ms 設定で短時間回転後停止、差分も従来と同様と本人確認。新しい差分の数値と共通化後の左駆動は未確認。以下は修正前の記録。
+
+cargo size と ELF で FLASH 42,496 B、静的 RAM 472 B。右の生成後、左右の enable 前に right.stop() を追加する。駆動後の right.stop() は維持。motor_r_dir と motor_r_pwm の unused_mut 2件。次は再ビルド。共通化後の実機結果は未確認。
+
+左右の具体型が違うため同一配列にできないと正答。src/main.rs の let motors = [left, right]; で cargo build --locked --offline と cargo size -- -A とも E0308。右も Motor、前進 Low、right.drive(0.1) と right.stop() に変更済み。配列行を外して再ビルドとサイズ確認。実機未確認。
+
+## 実習3-2 問4（両問正解）
+
+両方向を独立に指定した場合の矛盾と、片方から導出する利点を説明できた。左 forward_level は High、後進は match で反転。cargo build --locked --offline 成功、未使用警告2件。実機未確認。次は右 TIM17 も Motor に移し、前進 Low。両側 stop 後に両 CH1 を有効化。SW1 後の右10%・500 ms は right.drive(0.1) と right.stop() に置換。ビルドのみ。
+
+## 実習3-2 問3（回答済み）
+
+Q3-1 反転は正解。現在の use では Level::Low と Level::High が必要。Q3-2 set_level は正解。backward_level はローカル変数なので self. は不要。次は左のみ forward_level: Level を追加し、前進と後進を変更。右側は維持しビルドのみ。今回ソース変更・ビルド・実機確認なし。
+
+Motor に forward_level: Level を追加する想定。左前進は High、右前進は Low。後進時に使うレベルを match self.forward_level { Level::High => ___, Level::Low => ___ } で求める。空欄を埋める。回答のみ。
+
+## 実習3-1 補足問2（回答済み）
+
+Q2-1 は pwm の型に着目し概ね正解。p.TIM16 から SimplePwm の型も推論される。Q2-2 はトレイトが TIM16 を含むと回答。フィールドアクセスと型名の use、トレイト境界の違いを説明。
+
+src/main.rs の左のみ Motor に変更。cargo build --locked --offline 成功、未使用警告2件。FLASH 41,840 B、静的 RAM 472 B。右は従来の単独試験のまま。実機未確認。
+
+Q2-1 `let mut left = Motor { dir: motor_l_dir, pwm: motor_l_pwm };` で TIM16 を明示せずに T を推論できる理由は？ Q2-2 `use embassy_stm32::peripherals::TIM16;` を削除しても `p.TIM16` を使える理由は？
+
+## 実習3 問1（回答済み）
+
+Q1-1 は struct の T: u16 以外正解。最小例で E0404 を確認。構造体側も T: GeneralInstance4Channel とする。Q1-2 は異なる型と正答。次は src/main.rs の左のみ LeftMotor から Motor に置き換え、T を推論させてオフラインビルド。右の共通化は前進極性の違いを扱った後。実機書き込みなし。
+
+Embassy 0.6.0 の SimplePwm<'d, T: GeneralInstance4Channel> を参考に、左右共通の Motor を考える。Q1-1 空欄を埋める。Q1-2 Motor<'d, TIM16> と Motor<'d, TIM17> は同じ型か。理由も答える。
+
+```rust
+struct Motor<'d, T: ___> {
+    dir: Output<'d>,
+    pwm: SimplePwm<'d, ___>,
+}
+impl<'d, T: ___> Motor<'d, ___> {
+    // 既存のメソッド
+}
+```
+
+回答のみ。src/main.rs は LeftMotor のまま。次に前進時の DIR（左 High、右 Low）を共通化する。今回ビルド・実機確認なし。
+
+Cargo.toml の dev opt-level=1 と drive のゼロ分岐を本人が反映。cargo build --locked --offline 成功、未使用警告2件。ELF の LOAD 領域を PowerShell と Python で照合。FLASH 41,840 B、静的 RAM 472 B（data 24、bss 448）。スタック最大使用量と実機動作は未確認。
+
+### 最適化設定前の記録
+
+src/main.rs で stop が set_power(0.0) を呼ぶ。drive は負なら backward(power.abs())、ゼロは forward(0.0) となるので stop に分ける。cargo build --locked --offline は rust-lld で FLASH 16,000 B 超過。cargo build --locked --offline --config 'profile.dev.opt-level=1' 成功。ELF の FLASH 使用範囲は 41,840 / 131,072 B。未使用警告2件。Cargo.toml は未変更。実機書き込みなし。
 
 基板シルクに準拠。2回の実測で未押下4064～4070、SW1 3483～3488、SW2 3190～3193、両押し2820～2824。C版と単押し名称が逆。TxBuf は128バイトで表示最大36バイト。
 
@@ -9,7 +161,54 @@
 1. [学習計画](learning-plan.md) と [main.rs](../src/main.rs) を照合する。共有確認だけなら現在地、前回の測定値、次の作業を答えて終了する。
 2. G431 とドライバの制御ピンは直結と本人確認。公式メイン基板 Rev.1.0 の U2 DRV8835 は MODE が 3.3 V（実機未実測）。TI 表4で PHASE/ENABLE モードの ENABLE Low はブレーキ。公式図の Nucleo は F303K8 なので G431 は D0/D12/D10/D11 とピン表で照合。
 
-3. src/main.rs は SW1 で右輪を駆動する状態。次の実習は駆動処理を切り離して PA3 と C 版 UART 受信処理を確認する。
+3. src/main.rs は SW1 で右輪を駆動する状態。実習1はビルドのみ。UART 受信実習前に駆動処理を切り離す。
+
+## Step 2-9a 実習2 前進・後進の共通化
+
+src/main.rs の forward は High、backward は Low。両方から set_power を呼び、clamp と四捨五入を共通化。cargo build --locked --offline 成功、dir と未使用メソッドの警告2件。stop は直接 0% を指定中。次は self.set_power(0.0) に統一し、有限入力で正は forward、負は大きさを backward、ゼロは stop に振り分ける drive を定義。ビルドのみ。新メソッドは実機未確認。
+
+本人希望は set_power の隠蔽、forward/backward 維持、符号付き入力対応。まず同一モジュールで機能を作る。drive は符号で方向別メソッドと stop に振り分ける。非有限値、反転処理、C 版の不感帯の採否は未確定。
+
+実機の DRV8835 は MODE が 3.3 V 固定で空き端子なし。ブレーキ中も手回し可能と本人確認。ブレーキを優先して stop は Duty 0% を維持。coast は実装せず、将来のタイヤ手回しによる機能選択もブレーキ状態で行う。
+
+延期した問7。motor.rs の pub struct LeftMotor の dir と pwm が非公開の場合、Q7-1 main.rs で LeftMotor { dir: motor_l_dir, pwm: motor_l_pwm } を構築できるか。Q7-2 非公開のまま生成する方法は何か。
+
+補足問題（未回答）。Q6-1 left.stop() 内の self.set_power(0.0) で self は何を指すか。Q6-2 set_power(&mut self, power: f32) を呼ぶ forward の引数を &self に変更できるか、理由は何か。
+
+## Step 2-9a 実習2 前進と後進の共通化（未実施）
+
+src/main.rs の forward は clamp 後に (power * max_duty as f32 + 0.5) as u32 で四捨五入。cargo build --locked --offline 成功、dir と forward の未使用警告2件。呼び出しなし。次は停止状態からの左単輪を前提に、方向設定以外を set_power(&mut self, power: f32) に移し、forward と backward から呼ぶ。定義とビルドのみ。非有限値と駆動中の反転は未対応。
+
+## Step 2-9a 実習2 問5（回答済み）
+
+Q5-1 clamp は正解。ch はチャンネルで、乗算には max_duty as f32 を使う。Q5-2 名称は正解。シャドーイングは同名の新しい束縛、再代入は既存の可変変数の更新と補足。Q5-3 は A。制御演算で想定した有限の上限超過は飽和させる。非有限値の方針は未決定。src/main.rs はまだ u8 版でビルド成功、dir と forward の警告2件。次は定義のみ変更。10% は 0.1。実機書き込みなし。
+
+## Step 2-9a 実習2 問4（回答済み）
+
+Q4-1 は f32 × u32 で E0277。乗算前に max_duty as f32 が必要。Q4-2 の1062は正解。Q4-3 は直接 CCR に書いた場合の100%を正しく予想。Embassy では10200は上限8500を超え、書き込み前の assert で panic。最小例で計算を確認。src/main.rs は未変更、実機未確認。次は DIR 操作前に入力を検証する方法を検討。
+
+## Step 2-9a 実習2 問3（回答済み）
+
+src/main.rs で forward(&mut self, duty: u8) が左 DIR High と百分率設定を実行する定義を確認。cargo build --locked --offline 成功、dir と forward の未使用警告2件。呼び出し・実機確認なし。Embassy 0.6.0 は整数百分率を分母100で換算し、100超は assert。170 MHz、20 kHz の設定から PSC=0、ARR=8499、max_duty_cycle()=8500 と計算（未実測）。比較値直接指定と分数指定を紹介。単位変更は未実施。
+
+既存の impl 内で左前進メソッドの空欄を埋める。停止中から開始、duty は 0～100 の u8。定義のみで呼び出し・実機書き込みなし。
+
+```rust
+fn forward(___, duty: ___) {
+    self.dir.___();
+    self.pwm.ch1().set_duty_cycle_percent(___);
+}
+```
+
+## Step 2-9a 実習2 問2（回答済み）
+
+Q2-1 は mut self と Duty 0、Q2-2 の left.stop() は正解。Q2-3 は &mut self が使える点は正解。mut self でも内部の ch1() は呼べると説明。左 DIR の初期 High は削除済み。cargo build --locked --offline で src/main.rs:145 の呼び出しが left を移動し、158行目で E0382。最小例で &mut self の成功を確認。本人が66行目を直した後のプロジェクトビルドは未確認。実機書き込み不要。
+
+## Step 2-9a 実習1
+
+Q1-1 は &'d bool、&'d u16 と回答。値への参照とライフタイム引数を持つドライバ型の違いを説明。Q1-2 のフィールド初期化と Q1-3 のムーブ後の再使用不可は型修正を前提に正解。
+
+LeftMotor<'d> に Output<'d> と SimplePwm<'d, TIM16> を移し、左の Duty 0% と enable は left.pwm.ch1() 経由。右側は変更なし。cargo build --locked --offline 成功、警告なし。追加の left.dir.set_high() は PA10 を Low から High に変えるため、前進時まで移すよう提案。修正後のビルドと実機確認は未実施。次は impl と &mut self。
 
 ## Step 2-9 実習5-3（完了）
 

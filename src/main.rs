@@ -11,7 +11,12 @@ use embassy_stm32::timer::qei::Qei;
 use embassy_stm32::time::Hertz;
 use embassy_time::{Duration, Timer};
 use panic_probe as _;
-
+mod motor;
+use motor::Motor;
+mod encoder;
+use encoder::Encoder;
+mod wheel;
+use wheel::Wheel;
 
 struct TxBuf {
     buf: [u8; 128],
@@ -57,6 +62,8 @@ enum SwitchState {
 //     right: u16,
 // }
 
+
+
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) {
     let mut config = embassy_stm32::Config::default();
@@ -100,12 +107,12 @@ async fn main(_spawner: Spawner) {
     // let mut left_pin = p.PF0;
     // let mut right_pin = p.PF1;
 
-    let mut motor_l_dir = Output::new(
+    let motor_l_dir = Output::new(
         p.PA10,
         Level::Low,
         Speed::Low,
     );
-    let mut motor_r_dir = Output::new(
+    let motor_r_dir = Output::new(
         p.PB6,
         Level::Low,
         Speed::Low,
@@ -118,7 +125,7 @@ async fn main(_spawner: Spawner) {
         p.PB5,
         OutputType::PushPull,
     );
-    let mut motor_l_pwm = SimplePwm::new(
+    let motor_l_pwm = SimplePwm::new(
         p.TIM16,
         Some(motor_l_pin),
         None,
@@ -127,9 +134,14 @@ async fn main(_spawner: Spawner) {
         Hertz(20_000),
         Default::default(),
     );
-    let mut motor_l = motor_l_pwm.ch1();
-    motor_l.set_duty_cycle_percent(0);
-    let mut motor_r_pwm = SimplePwm::new(
+    let mut left = Motor::new(
+        motor_l_dir,
+        motor_l_pwm,
+        Level::High
+    );
+    left.stop();
+
+    let motor_r_pwm = SimplePwm::new(
         p.TIM17,
         Some(motor_r_pin),
         None,
@@ -138,10 +150,14 @@ async fn main(_spawner: Spawner) {
         Hertz(20_000),
         Default::default(),
     );
-    let mut motor_r = motor_r_pwm.ch1();
-    motor_r.set_duty_cycle_percent(0);
-    motor_l.enable();
-    motor_r.enable();
+    let mut right = Motor::new(
+        motor_r_dir,
+        motor_r_pwm,
+        Level::Low
+    );
+    right.stop();
+    left.enable();
+    right.enable();
 
     let buzzer_pin = PwmPin::new(p.PA4, OutputType::PushPull);
     let mut buzzer_pwm_timer = SimplePwm::new(
@@ -233,27 +249,29 @@ async fn main(_spawner: Spawner) {
             tx.blocking_write(&tbf.buf[..tbf.len]).expect("USART2 write failed...");
         }
     }
-    let prev_l = encoder_l.count();
-    let prev_r = encoder_r.count();
+    let left_enc = Encoder::new(encoder_l);
+    let right_enc = Encoder::new(encoder_r);
+    let mut left_wheel = Wheel::new(
+        left,
+        left_enc,
+    );
+    let mut right_wheel = Wheel::new(
+        right,
+        right_enc,
+    );
     {
-        // motor_l_dir.set_high();
-        // motor_l.set_duty_cycle_percent(10);
-        motor_r_dir.set_low();
-        motor_r.set_duty_cycle_percent(10);
+        right_wheel.drive(0.1);
         Timer::after(Duration::from_millis(500)).await;
-        // motor_l.set_duty_cycle_percent(0);
-        motor_r.set_duty_cycle_percent(0);
+        right_wheel.stop();
     }
-    let now_l = encoder_l.count();
-    let now_r = encoder_r.count();
-    let delta_l = now_l.wrapping_sub(prev_l) as i16;
-    let delta_r = now_r.wrapping_sub(prev_r) as i16;
+    let mut delta_l = left_wheel.read_delta();
+    let mut delta_r = right_wheel.read_delta();
     {
         let mut tbf = TxBuf {
             buf: [0; 128],
             len: 0,
         };
-        write!(tbf, "[motor test 2] test result enc_l = {} - {} = {}, enc_r = {} - {} = {}\r\n", now_l, prev_l, delta_l, now_r, prev_r, delta_r).expect("String is over length...");
+        write!(tbf, "[motor test 2] test result enc_l = {},  enc_r = {}\r\n", delta_l, delta_r).expect("String is over length...");
         tx.blocking_write(&tbf.buf[..tbf.len]).expect("USART2 write failed...");
     }
     loop {
@@ -300,10 +318,9 @@ async fn main(_spawner: Spawner) {
         // write!(tbf, "count = {}, {}, sw = {:?}, battery = {:.3}V({})\r\n", count, raw_sw_adc, swst, voltage, raw_battery_adc).expect("String is over length...");
         // エンコーダのデバッグに不要なためコメントアウト
         // write!(tbf, "count = {}, line = {:?}, marker = ({},{}) \r\n", count, line, markers.left, markers.right).expect("String is over length...");
-        
-        let count_l = encoder_l.count();
-        let count_r = encoder_r.count();
-        write!(tbf, "count = {},  enc = ({},{})\r\n", count, count_l, count_r ).expect("String is over length...");
+        delta_l = left_wheel.read_delta();
+        delta_r = right_wheel.read_delta();
+        write!(tbf, "count = {},  enc = ({},{}),({},{})\r\n", count, left_wheel.count(), delta_l, right_wheel.count(),delta_r).expect("String is over length...");
         tx.blocking_write(&tbf.buf[..tbf.len]).expect("USART2 write failed...");
         count = count.wrapping_add(1);
         blink(&mut led).await;
