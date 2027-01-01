@@ -4,7 +4,7 @@
 use core::fmt::Write;
 use embassy_executor::Spawner;
 use embassy_stm32::gpio::{Level, Output, OutputType, Speed};
-use embassy_stm32::usart::{Config as UartConfig, UartTx};
+use embassy_stm32::usart::{Config as UartConfig, Uart};
 use embassy_stm32::adc::{Adc, SampleTime};
 use embassy_stm32::timer::simple_pwm::{PwmPin, SimplePwm};
 use embassy_stm32::timer::qei::Qei;
@@ -82,14 +82,14 @@ async fn main(_spawner: Spawner) {
     
     let p = embassy_stm32::init(config);
     let mut led = Output::new(p.PB8, Level::Low, Speed::Low);
-    let tx_result = UartTx::new_blocking(
+    let mut uart= Uart::new_blocking(
         p.USART2,
+        p.PA3,
         p.PA2,
         // defaultは115200bps, 8N1のため明示しない
         UartConfig::default(),
-    );
-    let mut tx = tx_result.expect("USART initialization failed...");
-    tx.blocking_write(b"Hello, Rust!\r\n").expect("USART2 write failed...");
+    ).expect("USART initialization failed...");
+    uart.blocking_write(b"Hello, Rust!\r\n").expect("USART2 write failed...");
 
     let mut adc2 = Adc::new(p.ADC2, Default::default());
     let mut sw_pin = p.PA5;
@@ -203,127 +203,10 @@ async fn main(_spawner: Spawner) {
 
     let mut count : u16 = 0;
     // Usage Message
-    {
-        let mut tbf = TxBuf {
-            buf: [0; 128],
-            len: 0,
-        };
-        write!(tbf, "[motor test 2] wait for sw1").expect("String is over length...");
-        tx.blocking_write(&tbf.buf[..tbf.len]).expect("USART2 write failed...");
-    }
-    // wait for SW1 Release
+    let mut onebuf = [0u8; 1];
     loop {
-        let rawsw = adc2.blocking_read(
-            &mut sw_pin,
-            SampleTime::CYCLES12_5,
-        );
-        let swst = classify_switch(rawsw);
-        if matches!(swst, SwitchState::Released) {
-            break;
-        }
-        Timer::after(Duration::from_millis(10)).await;
-    }
-    // wait SW1 Push
-    loop {
-        let mut tbf = TxBuf {
-            buf: [0; 128],
-            len: 0,
-        };
-        let rawsw = adc2.blocking_read(
-            &mut sw_pin,
-            SampleTime::CYCLES12_5,
-        );
-        let swst = classify_switch(rawsw);
-        if matches!(swst, SwitchState::Sw1) {
-            write!(tbf, "\r\n[motor test 2] SW1 is ON. Start Motor!\r\n",).expect("String is over length...");
-            tx.blocking_write(&tbf.buf[..tbf.len]).expect("USART2 write failed...");
-            break;
-        }
-        Timer::after(Duration::from_millis(10)).await;
-        if count <= 49 {
-            count += 1;
-        }
-        else {
-            count = 0;
-            write!(tbf, ".",).expect("String is over length...");
-            tx.blocking_write(&tbf.buf[..tbf.len]).expect("USART2 write failed...");
-        }
-    }
-    let left_enc = Encoder::new(encoder_l);
-    let right_enc = Encoder::new(encoder_r);
-    let mut left_wheel = Wheel::new(
-        left,
-        left_enc,
-    );
-    let mut right_wheel = Wheel::new(
-        right,
-        right_enc,
-    );
-    {
-        right_wheel.drive(0.1);
-        Timer::after(Duration::from_millis(500)).await;
-        right_wheel.stop();
-    }
-    let mut delta_l = left_wheel.read_delta();
-    let mut delta_r = right_wheel.read_delta();
-    {
-        let mut tbf = TxBuf {
-            buf: [0; 128],
-            len: 0,
-        };
-        write!(tbf, "[motor test 2] test result enc_l = {},  enc_r = {}\r\n", delta_l, delta_r).expect("String is over length...");
-        tx.blocking_write(&tbf.buf[..tbf.len]).expect("USART2 write failed...");
-    }
-    loop {
-        let mut tbf = TxBuf {
-            buf: [0; 128],
-            len: 0,
-        };
-        // ラインセンサ・マーカのデバッグに不要なためコメントアウト
-        // let raw_sw_adc = adc2.blocking_read(
-        //     &mut sw_pin,
-        //     SampleTime::CYCLES12_5,
-        // );
-        // let swst:SwitchState = classify_switch(raw_sw_adc);
-        // let raw_battery_adc = adc1.blocking_read(
-        //     &mut battery_pin,
-        //     SampleTime::CYCLES12_5,
-        // );
-        // let voltage = battery_voltage(raw_battery_adc);
-
-        // エンコーダのデバッグに不要なためコメントアウト
-        // let line: [u16; 4] = [
-        //     adc2.blocking_read(&mut line_ll_pin,SampleTime::CYCLES12_5),
-        //     adc2.blocking_read(&mut line_lc_pin,SampleTime::CYCLES12_5),
-        //     adc2.blocking_read(&mut line_rc_pin,SampleTime::CYCLES12_5),
-        //     adc2.blocking_read(&mut line_rr_pin,SampleTime::CYCLES12_5),
-        // ];
-
-        // let left = adc1.blocking_read(
-        //     &mut left_pin,
-        //     SampleTime::CYCLES12_5,
-        // );
-        // let right = adc2.blocking_read(
-        //     &mut right_pin,
-        //     SampleTime::CYCLES12_5,
-        // );
-
-        // エンコーダのデバッグに不要なためコメントアウト
-        // let markers = MarkerRaw {
-        //     left: adc1.blocking_read(&mut left_pin, SampleTime::CYCLES12_5),
-        //     right: adc2.blocking_read(&mut right_pin, SampleTime::CYCLES12_5),
-        // };
-
-        // ラインセンサ・マーカのデバッグに不要なためコメントアウト
-        // write!(tbf, "count = {}, {}, sw = {:?}, battery = {:.3}V({})\r\n", count, raw_sw_adc, swst, voltage, raw_battery_adc).expect("String is over length...");
-        // エンコーダのデバッグに不要なためコメントアウト
-        // write!(tbf, "count = {}, line = {:?}, marker = ({},{}) \r\n", count, line, markers.left, markers.right).expect("String is over length...");
-        delta_l = left_wheel.read_delta();
-        delta_r = right_wheel.read_delta();
-        write!(tbf, "count = {},  enc = ({},{}),({},{})\r\n", count, left_wheel.count(), delta_l, right_wheel.count(),delta_r).expect("String is over length...");
-        tx.blocking_write(&tbf.buf[..tbf.len]).expect("USART2 write failed...");
-        count = count.wrapping_add(1);
-        blink(&mut led).await;
+        uart.blocking_read(&mut onebuf).unwrap();
+        uart.blocking_write(&onebuf).unwrap();
     }
 }
 

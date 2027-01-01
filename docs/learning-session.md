@@ -1,6 +1,39 @@
 # 学習の引き継ぎ
 
-2027-01-01 更新。Step 2-9a 完了。次は 2-10 UART 受信。未回答の設問なし。src/main.rs は SW1 で右輪を10%・500 ms 駆動する。次回は駆動処理を切り離し、C 版とピン表で PA3 の接続と受信設定を確認する。
+## Step 2-10-1 完了
+
+src/main.rs の初期化を expect に統一し E0599 解消。SW1 のモータ実験を1バイトのブロッキングエコーに置換。cargo build --locked --offline 成功（警告24件）。本人が実機で送受信を確認。Enter で同じ行の先頭から上書き。次は端末の送信改行を CR+LF にして表示を比較し、非同期受信へ。実際の Enter の送信バイト列は未確認。未回答の設問なし。
+
+### 実習1の途中経過
+
+Step 2-10 実習1の途中。src/main.rs で Uart に変更済み。cargo build --locked --offline で92行目の E0599 を再現。unwrap 後の uart.expect は不要。次は tx の生成行を外し、起動送信を uart に変更、旧モータ実験をエコーに置換して再ビルド。書き込みなし。
+
+2027-01-01 更新。Step 2-10 問1両方正解。USART2 のムーブと RX → TX の順を理解。src/main.rs は SW1 で右輪を10%・500 ms 駆動する。受信実習前に駆動処理を切り離す。C 版は USART2 TX/RX、115200 bps、8N1、フロー制御なし。受信処理は確認できず。PA2 TX、PA3 RX。PC の接続先と実際の受信経路は未確認。今回はソース変更、ビルド、書き込みなし。
+
+## Step 2-10 問2（回答済み）
+
+Q2-1 正解。Q2-2 は順序を理解。read が戻ると buf の可変借用が終了する点を補足。次は src/main.rs で Uart に切り替え、起動メッセージを維持。左右 stop → enable を残し、let mut count から main 末尾のループまでを1バイトエコーに置換。cargo build --locked --offline まで。書き込み前に PA3 の接続を確認。
+
+Q2-1 受信した1バイトをそのまま返すように空欄を埋める。blocking_read は &mut [u8]、blocking_write は &[u8] を受け取る。Q2-2 なぜ同じ buf をこの順で借用できるか。回答のみ。
+
+```rust
+let mut buf = [0u8; 1];
+loop {
+    uart.blocking_read(___).unwrap();
+    uart.blocking_write(___).unwrap();
+}
+```
+
+## Step 2-10 問1（回答済み）
+
+Embassy 0.6.0。Q1-1 現在の UartTx 初期化に下記の UartRx 初期化を追加できるか。所有権から説明する。Q1-2 両方を Uart::new_blocking に置き換える場合の空欄を埋める。引数順は周辺機器、RX、TX、設定。最初の節目は1バイトのエコーバック。
+
+```rust
+let tx = UartTx::new_blocking(p.USART2, p.PA2, UartConfig::default());
+let rx = UartRx::new_blocking(p.USART2, p.PA3, UartConfig::default());
+// 置き換え案
+let mut uart = Uart::new_blocking(p.USART2, p.___, p.___, UartConfig::default()).unwrap();
+```
 
 Step 2-10 から方式 B を拡張。実習の節目でも対象の変更と両メモを自動でローカルコミットする。再開時は学習計画の Git 管理欄と履歴で直近の節目を照合する。途中は [Step 2-10-1] から連番、完了時は [Step 2-10]。Step 2-9a までの履歴は維持する。
 
