@@ -65,7 +65,7 @@ enum SwitchState {
 
 
 #[embassy_executor::main]
-async fn main(_spawner: Spawner) {
+async fn main(spawner: Spawner) {
     let mut config = embassy_stm32::Config::default();
     config.rcc.hsi = true;
     config.rcc.sys = embassy_stm32::rcc::Sysclk::PLL1_R;
@@ -81,7 +81,8 @@ async fn main(_spawner: Spawner) {
     config.rcc.mux.adc12sel = embassy_stm32::rcc::mux::Adcsel::SYS;
     
     let p = embassy_stm32::init(config);
-    let mut led = Output::new(p.PB8, Level::Low, Speed::Low);
+    let led = Output::new(p.PB8, Level::Low, Speed::Low);
+    spawner.spawn(led_task(led)).unwrap();
     let mut uart= Uart::new_blocking(
         p.USART2,
         p.PA3,
@@ -231,3 +232,11 @@ fn classify_switch(raw_sw_adc: u16) -> SwitchState {
 // fn battery_voltage(raw_battery_adc: u16) -> f32 {
 //     f32::from(raw_battery_adc) * BATTERY_ADC_GAIN + BATTERY_ADC_OFFSET
 // }
+
+#[embassy_executor::task]
+async fn led_task(mut led: Output<'static>) {
+    loop {
+        blink(&mut led).await;
+    }
+}
+

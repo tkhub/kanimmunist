@@ -1,5 +1,53 @@
 # 学習の引き継ぎ
 
+## Step 2-10-2 完了・実習2 問5（未回答）
+
+src/main.rs の E0382 解消。cargo build --locked --offline 成功（警告21件）。本人が実機で LED が一度点灯した後は消灯し、エコーは継続すると確認。起動音約300 ms、点滅周期500 ms はコード上の値。次は USART2 の BufferedInterruptHandler と BufferedUart。非同期化は未実施。
+
+Q5-1 受信割り込みが main の処理中にも発生する場合、受信バイトを一時保存する利点は何か。Q5-2 下記の tx_buf、rx_buf、onebuf のうち、受信割り込みで届いたデータをためる配列と、アプリが1バイト取り出す先はそれぞれどれか。回答のみ。
+
+```rust
+let mut tx_buf = [0u8; 64];
+let mut rx_buf = [0u8; 64];
+let mut onebuf = [0u8; 1];
+```
+
+## Step 2-10 実習2 問4（回答済み）
+
+Q4-1、2 正解。Q4-3 は main の束縛には mut 不要、タスク引数には必要と補足。本人が src/main.rs に led_task と spawn を追加。cargo build --locked --offline で起動後の led.set_high() に E0382 を確認。次はその行と main 側の mut を外し、再ビルド。起動音中と受信待ち中の LED を比較してから BufferedUart へ。実機未確認。
+
+### 出題時の記録
+
+問3の動作予想は全問正解。Q3-2 は LED に直接移るのではなく Executor が実行可能なタスクを選ぶと補足。ソース変更、ビルド、実機確認なし。回答のみ。
+
+```rust
+#[embassy_executor::task]
+async fn led_task(mut led: Output<'static>) {
+    loop {
+        blink(___).await;
+    }
+}
+// main 内（_spawner を spawner に改名）
+spawner.spawn(led_task(led)).unwrap();
+```
+
+Q4-1 既存の async fn blink(led: &mut Output<'_>) に合わせて空欄を埋める。Q4-2 起動後に main で led.set_high(); は可能か。理由も説明。Q4-3 main 側の let mut led の mut は必要か。生成後はタスクに渡すだけとする。
+
+## Step 2-10 実習2 問3（回答済み）
+
+実習1は ed77269。Embassy STM32 0.6 の BufferedUart を使い、USART2 割り込みで受信しながら PB8 を別タスクで点滅させる予定。src/main.rs はまだ変更なし。今回は回答のみ。以下は概念例。入力なし、同じスレッドの Embassy Executor で LED タスクが起動済みとする。
+
+```rust
+// A
+uart.blocking_read(&mut onebuf).unwrap();
+// B（非同期受信を使えるよう初期化済み）
+uart.read(&mut onebuf).await.unwrap();
+```
+
+Q3-1 A の受信待ち中、別タスクの LED は点滅し続けるか。理由は何か。
+Q3-2 B ならどうか。受信が未完了のとき、実行権はどこに戻るか。
+Q3-3 B の直後に同じタスクで blink(&mut led).await; と書き、別の LED タスクは起動しない場合、入力前に点滅するか。理由は何か。
+
 ## Step 2-10-1 完了
 
 src/main.rs の初期化を expect に統一し E0599 解消。SW1 のモータ実験を1バイトのブロッキングエコーに置換。cargo build --locked --offline 成功（警告24件）。本人が実機で送受信を確認。Enter で同じ行の先頭から上書き。次は端末の送信改行を CR+LF にして表示を比較し、非同期受信へ。実際の Enter の送信バイト列は未確認。未回答の設問なし。
